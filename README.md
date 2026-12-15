@@ -110,11 +110,14 @@ forge analyze \
 Output:
 ```json
 {
-  "risk_tier": "SAFE",
+  "schema_version": 1,
+  "_forge_version": "0.1.4",
+  "risk_tier": "NOTABLE",
+  "risk_score": 0.25,
+  "retryable": true,
   "has_data_loss": false,
   "decision_required": false,
-  "schema_version": 1,
-  "operations": [{"type":"add_column","table":"users","column":"bio","risk":"safe","data_loss":false,"retryable":true}]
+  "operations": [{"type":"add_column","risk":"notable","data_loss":false,"estimated_lock_ms":0,"retryable":true,"agent_guidance":"New nullable column(s) added. ..."}]
 }
 ```
 
