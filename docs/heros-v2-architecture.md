@@ -122,8 +122,10 @@ Features are z-normalized across the candidate list, then combined with a
 fixed, published weight vector and passed through a softmax. The response
 includes every candidate score and the full ranking, so a reviewer can audit
 why a decision was recommended. This is a deterministic surrogate, not a
-trained model; `score_kind: "deterministic_listwise_surrogate"` is always
-present.
+trained model; `listwise.kind: "deterministic_listwise_surrogate"` is always
+present. The softmax outputs (`confidence`, candidate `probability`) are
+uncalibrated scores, not measured probabilities; the response says so with
+`confidence_calibrated: false` and `listwise.calibrated: false`.
 
 ### 3.4 Gate rule
 

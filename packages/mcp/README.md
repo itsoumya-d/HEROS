@@ -103,7 +103,10 @@ issuing an approval nonce. The sandbox:
    changes, and migration errors.
 5. Scores `allow`, `require_approval`, and `deny` as a list with a published,
    deterministic feature model (`listwise.kind =
-   "deterministic_listwise_surrogate"`).
+   "deterministic_listwise_surrogate"`). The top-level `confidence` and each
+   candidate's `probability` are softmax outputs over hand-set weights: an
+   uncalibrated score for ranking, not a measured probability
+   (`confidence_calibrated: false`).
 
 The gate may only upgrade `decision_required`; it never downgrades a static
 CRITICAL result. If the shadow recommends `deny` because the migration cannot

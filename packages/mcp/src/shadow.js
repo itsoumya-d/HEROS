@@ -440,8 +440,12 @@ export async function analyzeShadow({
       summary.migration_error_count > 0,
     recommended_decision: ranking[0].decision,
     confidence: ranking[0].probability,
+    confidence_calibrated: false,
+    confidence_note:
+      "Uncalibrated score: softmax over hand-set weights, not a measured probability.",
     listwise: {
       kind: "deterministic_listwise_surrogate",
+      calibrated: false,
       candidates: ranking,
       weights: {
         allow: { base: 1.0, data_loss: -1.2, errors: -1.4, destructive: -0.6, medium: -0.3, rows: -0.2, static: -0.8 },
