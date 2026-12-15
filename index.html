@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>HEROS — Agent-Native Infrastructure</title>
-  <meta name="description" content="Database migrations and accounting rebuilt for AI agents. JSON-only output. MCP-native. Static binaries. No human in the loop.">
+  <meta name="description" content="Safety tooling for AI agents: migration risk analysis and invoice receipts with JSON-only output, MCP-native bridges, human approval for destructive actions, and tamper-evident receipts.">
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
@@ -108,29 +108,31 @@
 <nav>
   <div class="nav-logo">HEROS<span>.</span></div>
   <div class="nav-links">
-    <a href="https://github.com/soumyadebnath/heros">GitHub</a>
-    <a href="docs/getting-started.html">Docs</a>
-    <a href="docs/pricing.html">Pricing</a>
+    <a href="https://github.com/itsoumya-d/HEROS">GitHub</a>
+    <a href="docs/getting-started.md">Docs</a>
+    <a href="packages/mcp/ui/receipt-inspector.html">Receipt Inspector</a>
+    <a href="docs/pricing.md">Pricing</a>
     <a href="mailto:soumyadebnath1619@gmail.com">Contact</a>
   </div>
 </nav>
 
 <main>
   <div class="hero">
-    <div class="hero-badge">MCP-native · Zero lang · OWASP Agentic Top 10 audited</div>
+    <div class="hero-badge">MCP-native · Zero lang · OWASP Agentic Top 10 threat model</div>
     <h1>Infrastructure rebuilt<br>for AI agents</h1>
     <p class="hero-sub">
       Every tool agents use today was designed for a human at a keyboard.
-      HEROS is different — JSON-only output, stable error codes, idempotent writes, self-describing APIs.
-      Built in Zero lang for deterministic latency and zero runtime dependencies.
+      HEROS is different — JSON-only output, stable error codes, idempotent writes, self-describing APIs,
+      and a human approval gate before destructive changes run. Built in Zero lang with zero runtime dependencies.
     </p>
     <div class="cta-row">
-      <a href="https://github.com/soumyadebnath/heros" class="btn btn-primary">View on GitHub</a>
+      <a href="https://github.com/itsoumya-d/HEROS" class="btn btn-primary">View on GitHub</a>
       <a href="docs/getting-started.md" class="btn btn-secondary">Get started in 5 min</a>
+      <a href="packages/mcp/ui/receipt-inspector.html" class="btn btn-secondary">Open the Receipt Inspector</a>
     </div>
 
-    <pre><span class="comment"># Try forge in 60 seconds</span>
-<span class="cmd">curl -L https://github.com/soumyadebnath/heros/releases/latest/download/forge -o forge</span>
+    <pre><span class="comment"># Try forge in 60 seconds (Linux x86-64)</span>
+<span class="cmd">curl -L https://github.com/itsoumya-d/HEROS/releases/latest/download/forge-linux-x64.bin -o forge</span>
 <span class="cmd">chmod +x forge && ./forge --describe</span>  <span class="comment"># full API contract, no docs needed</span>
 
 <span class="cmd">./forge analyze \</span>
@@ -141,7 +143,7 @@
   <span class="output-key">"risk_tier"</span>: <span class="output-safe">"MEDIUM"</span>,
   <span class="output-key">"has_data_loss"</span>: <span class="output-val">false</span>,
   <span class="output-key">"decision_required"</span>: <span class="output-val">false</span>,
-  <span class="output-key">"operations"</span>: [{ <span class="output-key">"type"</span>: <span class="output-safe">"add_column"</span>, <span class="output-key">"risk"</span>: <span class="output-safe">"medium"</span>, <span class="output-key">"table"</span>: <span class="output-safe">"users"</span> }]
+  <span class="output-key">"operations"</span>: [{ <span class="output-key">"type"</span>: <span class="output-safe">"add_column"</span>, <span class="output-key">"risk"</span>: <span class="output-safe">"medium"</span>, <span class="output-key">"estimated_lock_ms"</span>: <span class="output-val">5000</span>, ... }]
 <span class="output-key">}</span></pre>
   </div>
 
@@ -150,28 +152,28 @@
     <div class="tools-grid">
       <div class="tool-card">
         <div class="tool-name">forge</div>
-        <div class="tool-version">v0.1.4 · 35 KiB binary</div>
+        <div class="tool-version">v0.1.4 · static binary</div>
         <div class="tool-desc">
-          Schema migration risk analysis. Detects 15 operation types — drop table, add column, type change, NOT NULL, UNIQUE, FK, PRIMARY KEY — with correct risk tier and PostgreSQL lock estimates. Zero false negatives on data-loss operations.
+          Schema migration risk analysis. Reports 15 operation types — add/drop of tables, columns, NOT NULL, PRIMARY KEY, UNIQUE, FOREIGN KEY and DEFAULT, plus a schema-truncated warning — each with a risk tier and an estimated PostgreSQL lock time. Dropped tables and columns are reported CRITICAL with has_data_loss: true.
         </div>
         <div class="tool-tags">
           <span class="tag">PostgreSQL</span>
           <span class="tag">MCP server</span>
           <span class="tag">human_acknowledgment_token</span>
-          <span class="tag">39 eval tests</span>
+          <span class="tag">33 eval cases</span>
         </div>
       </div>
       <div class="tool-card">
         <div class="tool-name">ledger</div>
-        <div class="tool-version">v0.1.11 · 7 KiB binary</div>
+        <div class="tool-version">v0.1.11 · static binary</div>
         <div class="tool-desc">
-          Double-entry accounting for agents. Register an org, create invoices with idempotency keys, list and count transactions. No Stripe dashboard. No transaction fees. JSON-only API with stable error codes.
+          Invoice receipts for agents. Register an org, create invoices with idempotency keys, list and count invoices through the MCP bridge. JSON-only API with stable error codes. Not a double-entry ledger yet: no accounts, postings or balances.
         </div>
         <div class="tool-tags">
           <span class="tag">Idempotency keys</span>
           <span class="tag">MCP server</span>
           <span class="tag">HMAC-SHA256 auth</span>
-          <span class="tag">26 eval tests</span>
+          <span class="tag">25 eval cases</span>
         </div>
       </div>
     </div>
@@ -183,7 +185,7 @@
       <span class="tier tier-safe">SAFE — no lock, instant</span>
       <span class="tier tier-notable">NOTABLE — brief lock, safe</span>
       <span class="tier tier-notable">MEDIUM — NOT NULL add</span>
-      <span class="tier tier-high">HIGH — ACCESS EXCLUSIVE lock</span>
+      <span class="tier tier-high">HIGH — ACCESS EXCLUSIVE lock · decision_required: true</span>
       <span class="tier tier-critical">CRITICAL — data loss · decision_required: true</span>
     </div>
   </div>
@@ -201,7 +203,7 @@
       </div>
       <div class="principle">
         <div class="principle-title">Idempotent writes</div>
-        <div class="principle-desc">Call register or invoice create on every cold start. Duplicate calls return the existing result.</div>
+        <div class="principle-desc">A repeated invoice create with the same idempotency key returns the existing invoice. A repeated register returns ORG_EXISTS.</div>
       </div>
       <div class="principle">
         <div class="principle-title">Self-describing</div>
@@ -222,20 +224,20 @@
     <div class="section-title">Security</div>
     <div class="stats">
       <div>
-        <div class="stat-val">250+</div>
-        <div class="stat-label">red-team security cycles</div>
+        <div class="stat-val">500</div>
+        <div class="stat-label">adversarial MCP corpus cases (npm run corpus:check)</div>
       </div>
       <div>
         <div class="stat-val">0</div>
-        <div class="stat-label">eval uses anywhere</div>
+        <div class="stat-label">executable eval in shell scripts (checked in CI)</div>
       </div>
       <div>
         <div class="stat-val">ASI01–10</div>
-        <div class="stat-label">OWASP Agentic AI audited</div>
+        <div class="stat-label"><a href="docs/threat-model.md">OWASP Agentic Top 10 threat model</a> (self-assessed)</div>
       </div>
       <div>
         <div class="stat-val">cosign</div>
-        <div class="stat-label">keyless binary signing</div>
+        <div class="stat-label">keyless signing in the release workflow</div>
       </div>
     </div>
   </div>
@@ -252,7 +254,8 @@
   </div>
 
   <div class="section">
-    <div class="section-title">Pricing</div>
+    <div class="section-title">Proposed pricing</div>
+    <p class="hero-sub">Hosted tiers are a plan, not a live service: this repository ships the self-hosted tools only. Details in <a href="docs/pricing.md">docs/pricing.md</a>.</p>
     <div class="pricing-grid">
       <div class="plan">
         <div class="plan-name">Free</div>
@@ -302,7 +305,7 @@
 </main>
 
 <footer>
-  <p>HEROS · Built in <a href="https://zerolang.ai">Zero lang</a> · <a href="https://github.com/soumyadebnath/heros">Open source MIT</a> · Built for <a href="https://www.ycombinator.com/rfs">YC RFS: Software for Agents</a></p>
+  <p>HEROS · Built in <a href="https://zerolang.ai">Zero lang</a> · <a href="https://github.com/itsoumya-d/HEROS">Open source MIT</a> · Built for <a href="https://www.ycombinator.com/rfs">YC RFS: Software for Agents</a></p>
   <p style="margin-top:8px"><a href="mailto:soumyadebnath1619@gmail.com">soumyadebnath1619@gmail.com</a></p>
 </footer>
 
