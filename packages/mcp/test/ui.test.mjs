@@ -67,3 +67,32 @@ test("embedded sample is a valid three-receipt Merkle log", async () => {
   );
   assert.equal(payload.receipts[2].idempotency_key, "invoice-demo-001");
 });
+
+test("padding shorthands put each safe-area inset on its own side", async () => {
+  const html = await readFile(join(uiDir, "receipt-inspector.html"), "utf8");
+  // padding: top right bottom left. A value using safe-area-inset-left must be
+  // the 4th (left) value and one using safe-area-inset-right the 2nd (right).
+  const shorthands = [...html.matchAll(/\bpadding:\s*([^;]+);/g)].map((m) => m[1]);
+  const parts = (value) => value.match(/max\([^)]*\)\)|[^\s]+/g);
+  let checked = 0;
+  for (const value of shorthands) {
+    if (!value.includes("safe-area-inset-left") && !value.includes("safe-area-inset-right")) continue;
+    const [, right, , left] = parts(value);
+    assert.doesNotMatch(right ?? "", /safe-area-inset-left/, `left inset on the right side: ${value}`);
+    assert.doesNotMatch(left ?? "", /safe-area-inset-right/, `right inset on the left side: ${value}`);
+    checked += 1;
+  }
+  assert.ok(checked >= 3, `expected at least 3 inline safe-area paddings, saw ${checked}`);
+});
+
+test("receipt rows and hash rows render no stray markers and every hash can be copied", async () => {
+  const html = await readFile(join(uiDir, "receipt-inspector.html"), "utf8");
+  assert.doesNotMatch(html, /\? "idem" :/, "stray idem marker in receipt rows");
+  assert.match(html, /<dt>Idempotency key<\/dt>/);
+  for (const field of ["input_hash", "result_hash", "deliberation_hash", "entry_hash", "prev_hash"]) {
+    assert.match(html, new RegExp(`data-copy="\\$\\{escapeHtml\\(receipt\\.${field}\\)\\}"`), `${field} has no copy button`);
+  }
+  const copyButtons = [...html.matchAll(/<button class="copy"[^>]*>/g)].map((m) => m[0]);
+  assert.ok(copyButtons.length >= 5);
+  for (const button of copyButtons) assert.match(button, /aria-label="Copy [^"]+"/);
+});
