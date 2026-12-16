@@ -15,7 +15,7 @@ Core CLI primitives are built in [Zero lang](https://github.com/vercel-labs/zero
 
 | Tool | What it does | Status |
 |---|---|---|
-| [@soumyadebnath1619/agentic](packages/agentic/README.md) | Installable web SDK surface for explicit, authenticated, auditable agent actions, Merkle receipts, and score-triggered reflection | v0.2.0 |
+| [@soumyadebnath1619/agentic](packages/agentic/README.md) | Installable web SDK surface for explicit, authenticated, auditable agent actions, Merkle receipts, and score-triggered reflection | v0.3.0 |
 | [@soumyadebnath1619/mcp](packages/mcp/README.md) | MCP 2025-11-25 bridge, shadow migration gate, and Receipt Inspector | v0.3.0 |
 | [forge](forge/README.md) | Agent-safe database migration risk gate - risk-scores schema changes before they run | v0.1.4 |
 | [ledger](ledger/README.md) | Agent accounting receipt primitive - register an org and create/list invoices with idempotency keys | v0.1.11 |
@@ -30,7 +30,8 @@ implements group-relative advantages (vanilla GRPO and Dr.GRPO), DAPO
 dynamic sampling and token-level loss, a JSON verifier adapter intended for
 `forge`, and audit helpers for verifier errors and "miracle steps".
 
-The core is pure Python with no runtime dependencies and 34 CPU tests:
+The core is pure Python with no runtime dependencies and a CPU-only unittest suite
+(tests that need `torch` are skipped when it is not installed):
 
 ```bash
 PYTHONPATH=rlvr/src python -m unittest discover -s rlvr/tests -v
@@ -109,11 +110,14 @@ forge analyze \
 Output:
 ```json
 {
-  "risk_tier": "SAFE",
+  "schema_version": 1,
+  "_forge_version": "0.1.4",
+  "risk_tier": "NOTABLE",
+  "risk_score": 0.25,
+  "retryable": true,
   "has_data_loss": false,
   "decision_required": false,
-  "schema_version": 1,
-  "operations": [{"type":"add_column","table":"users","column":"bio","risk":"safe","data_loss":false,"retryable":true}]
+  "operations": [{"type":"add_column","risk":"notable","data_loss":false,"estimated_lock_ms":0,"retryable":true,"agent_guidance":"New nullable column(s) added. ..."}]
 }
 ```
 
@@ -248,8 +252,8 @@ The bridge owns I/O and session state. The binary owns business logic. This sepa
 
 | Component | Tests | Security Cycles | Zero Version |
 |---|---|---|---|
-| @soumyadebnath1619/agentic v0.2.0 | 33 Node tests (unit, CLI, Merkle, reflection) + 5 demo route tests | Schema validation, auth denial, approval flow, durable stores, idempotency, Merkle inclusion/tamper detection, score-triggered reflection | N/A |
-| @soumyadebnath1619/mcp v0.3.0 | 46 Node tests including a 289-case adversarial corpus and browser smoke audit | stdio/HTTP, auth, approvals, rate limits, shadow gate, list-wise scoring, receipt inspector | N/A |
+| @soumyadebnath1619/agentic v0.3.0 | Node suite (`npm run test:agentic`: unit, CLI, Merkle, reflection, webhook, country packs) + demo route tests (`npm run test:agentic-site`) | Schema validation, auth denial, approval flow, durable stores, idempotency, Merkle inclusion/tamper detection, score-triggered reflection | N/A |
+| @soumyadebnath1619/mcp v0.3.0 | Node suite (`npm run test:mcp`) including the 500-case adversarial corpus (`npm run corpus:check`); optional browser audit (`npm run audit:ui`, needs Playwright, not run in CI) | stdio/HTTP, auth, approvals, rate limits, shadow gate, list-wise scoring, receipt inspector | N/A |
 | forge v0.1.4 | 33 binary-testable eval cases; 970-line eval log | 239+ cycles (all P2+ resolved) | v0.1.3 |
 | ledger v0.1.11 | 25 binary-testable cases plus MCP bridge/auth evals | 239+ cycles (all P2+ resolved) | v0.1.3 |
 

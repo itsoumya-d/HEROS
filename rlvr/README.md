@@ -233,8 +233,7 @@ PYTHONPATH=rlvr/src python -m unittest discover -s rlvr/tests -v
 
 The suite is plain `unittest`. The core has no runtime dependencies; the
 optional GPU-trainer and runner tests require PyTorch and report `skipped`
-without it. The current suite is **94 tests**: 94 pass with CPU torch, and 94
-total with 13 skips and 81 passes without torch.
+without it. Run the command above for the current count.
 
 ---
 

@@ -49,6 +49,12 @@ const definition = {
       operations: { type: "array" },
       summary: { type: "object" },
       recommended_decision: { type: "string" },
+      confidence: {
+        type: "number",
+        description:
+          "Uncalibrated score (softmax over hand-set weights) for the recommended decision; not a measured probability."
+      },
+      confidence_calibrated: { type: "boolean" },
       decision_required: { type: "boolean" },
       listwise: { type: "object" }
     }

@@ -335,3 +335,17 @@ describe("forge_analyze shadow gate", () => {
     assert.match(result.approval_nonce, /^[0-9a-f]{16}$/);
   });
 });
+
+describe("shadow confidence labelling", () => {
+  test("confidence is labelled as an uncalibrated score, not a probability", async () => {
+    const result = await analyzeShadow({
+      fromSchema: users,
+      toSchema: "TABLE users\nCOLUMN id serial NOT_NULL PRIMARY_KEY"
+    });
+    assert.equal(typeof result.confidence, "number");
+    assert.equal(result.confidence_calibrated, false);
+    assert.match(result.confidence_note, /uncalibrated/i);
+    assert.equal(result.listwise.calibrated, false);
+    assert.equal(result.listwise.kind, "deterministic_listwise_surrogate");
+  });
+});
