@@ -128,7 +128,7 @@ present.
 ### 3.4 Gate rule
 
 `forge_analyze` runs the shadow gate after the binary analysis and before
-issuing an approval nonce. The gate may only upgrade:
+opening an approval request. The gate may only upgrade:
 
 ```
 decision_required = static_decision_required || shadow.decision_required

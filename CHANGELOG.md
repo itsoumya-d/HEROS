@@ -14,6 +14,10 @@ All notable changes to forge and ledger. Follows [Keep a Changelog](https://keep
 - **Receipt Inspector**: static Web Crypto UI with leaf/root/proof verification, deliberation traces, responsive layouts, and a tamper-detection browser audit.
 - **Adversarial corpus**: 289 cases across JSON-RPC, agentic validation, auth, forge schemas, shadow schemas, and approval replay/binding.
 
+### Security — forge_analyze approval (packages/mcp)
+- **An agent could approve its own risky migration.** `forge_analyze` returned the approval nonce to the caller, which could send it back and get `proceed_ok: true` with nobody involved. The reply now carries only `approval_request.request_id`, which approves nothing. An approver signs with an Ed25519 key the server does not hold (`heros-mcp approve <request_id>`), and `approval.approved_by` names them.
+- **Breaking:** `approval_nonce` is gone, `human_acknowledgment_token` is refused, and with no approver configured (`--approvers` or `HEROS_APPROVERS_DIR`) nothing can be approved. `forge/mcp-bridge.sh` is unchanged and still has the old behaviour.
+
 ### Fixed — HEROS v2
 - An explicit empty `human_acknowledgment_token` is now rejected instead of being treated as absent; null remains "no token".
 - Merkle verification excludes self-referential fields from the leaf projection and checks the deliberation trace hash.

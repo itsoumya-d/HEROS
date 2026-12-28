@@ -281,7 +281,7 @@ The `key_id` (not the full key) is recorded. This enables:
 | `ro` | `invoice list`, `invoice count`, `forge analyze` (read-only) |
 | `rw` | All `ro` operations + `register`, `invoice create`, forge operations with `decision_required:false` |
 
-Write operations with `decision_required:true` always require an additional explicit acknowledgment (V39 nonce), regardless of scope.
+Write operations with `decision_required:true` always require a separate human approval, regardless of scope. No API key can approve: in `packages/mcp` the approval is a signature by a configured approver key.
 
 ---
 

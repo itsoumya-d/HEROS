@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: MIT
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  ApprovalStore,
+  readApprovalRequest,
+  writeDecision,
+} from "../src/approvals.js";
 import { createMcpServer, createSession } from "../src/server.js";
 
 process.env.HEROS_API_KEY = "";
@@ -95,8 +101,12 @@ export function createFakeLedger() {
 export async function makeHarness(options = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), "heros-mcp-"));
   const manifests = await loadManifests();
+  const approver = generateKeyPairSync("ed25519");
+  const approvers =
+    options.approvers ?? new Map([["release-manager", approver.publicKey]]);
   const server = createMcpServer({
     ...manifests,
+    approvals: new ApprovalStore({ approvers }),
     runForge: options.runForge ?? createFakeForge(),
     runLedger: options.runLedger ?? createFakeLedger(),
     dataDir,
@@ -127,6 +137,20 @@ export async function makeHarness(options = {}) {
     return JSON.parse(response.result.content[0].text);
   }
 
+  // Plays the human: signs outside the MCP session, as `heros-mcp approve` does.
+  async function decide(requestId, decision = "approved", overrides = {}) {
+    const request = await readApprovalRequest({ dataDir, requestId });
+    await writeDecision({
+      dataDir,
+      requestId,
+      request,
+      decision,
+      approver: "release-manager",
+      privateKeyPem: approver.privateKey.export({ type: "pkcs8", format: "pem" }),
+      ...overrides,
+    });
+  }
+
   async function cleanup() {
     await rm(dataDir, { recursive: true, force: true });
   }
@@ -137,6 +161,7 @@ export async function makeHarness(options = {}) {
     session,
     rpc,
     call,
+    decide,
     cleanup,
     manifests,
   };

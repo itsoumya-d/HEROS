@@ -55,7 +55,7 @@ Pass conditions:
   SQLite database or a temp file.
 - `forge_analyze` may only upgrade `decision_required` from the static result.
   It MUST NOT downgrade a static CRITICAL result.
-- A shadow `deny` recommendation MUST return `SHADOW_DENY`; an approval nonce
+- A shadow `deny` recommendation MUST return `SHADOW_DENY`; an approval
   MUST NOT override it.
 - When SQLite is unavailable, `engine` MUST be `schema-only` and the response
   MUST label the analysis conservative.
@@ -71,8 +71,11 @@ Pass conditions:
 - Tool names match `[a-z][a-z0-9_]*`; unknown tools return `UNKNOWN_TOOL`.
 - API keys fail closed; revoked keys return `API_KEY_REVOKED`; `ro` keys cannot
   perform `rw` tools.
-- Approval nonces are single-use, schema-bound, and expire after 5 minutes.
-- An explicitly supplied empty approval token is invalid, not absent.
+- Approval requests are single-use, bound to the schema pair and the caller, and
+  expire after 5 minutes.
+- Nothing returned to the caller may be enough to obtain `proceed_ok`. Only a
+  decision signed by a configured approver is. No approver means no approval.
+- An explicitly supplied empty approval request id is invalid, not absent.
 - Every tool result is JSON-serializable and every success carries `_rate_limit`
   except protocol-level methods.
 

@@ -22,6 +22,7 @@ forge/forge-analyze
 .heros-keys
 .heros-audit
 .heros-audit-failed
+.heros-approvals/
 .forge-nonce*
 
 # Temporary files

@@ -60,7 +60,12 @@
           },
           "human_acknowledgment_token": {
             "type": "string",
-            "description": "Nonce from a prior approval_nonce response. Pass after obtaining human sign-off on a decision_required migration. Expires 5 min after issue. Single-use.",
+            "description": "Used only by the legacy forge/mcp-bridge.sh, which returns the token to the caller, so it does not prove that a human approved. packages/mcp refuses it.",
+            "maxLength": 64
+          },
+          "approval_request_id": {
+            "type": "string",
+            "description": "packages/mcp only. approval_request.request_id from a prior response. Send it with the same schemas after an approver has signed a decision. It approves nothing by itself. Expires 5 min after issue. Single-use.",
             "maxLength": 64
           }
         },
@@ -79,9 +84,11 @@
             "description": "If true, agent MUST NOT auto-proceed. Surface to human principal before executing migration."
           },
           "request_id": {"type": "string", "description": "Echoed from input if provided"},
-          "approval_nonce": {"type": "string", "description": "Present when decision_required: true and no token was provided. Pass as human_acknowledgment_token after human sign-off. Expires in 5 minutes."},
+          "approval_nonce": {"type": "string", "description": "Legacy forge/mcp-bridge.sh only. Returned to the caller, so it does not prove that a human approved."},
+          "approval_request": {"type": "object", "description": "packages/mcp only. {request_id, expires_at} of the request waiting for an approver. Absent when the server has no approver configured, in which case the migration cannot be approved there."},
           "approval_prompt": {"type": "string", "description": "Human-readable instruction to surface to the principal when decision_required: true."},
-          "proceed_ok": {"type": "boolean", "description": "True when a valid human_acknowledgment_token was verified. Agent may proceed with the migration."},
+          "proceed_ok": {"type": "boolean", "description": "packages/mcp: true when a configured approver signed an approval for this exact schema pair. Legacy forge/mcp-bridge.sh: true when the caller sent back the approval_nonce it was given."},
+          "approval": {"type": "object", "description": "packages/mcp only. {request_id, approved_by, approved_at}, present with proceed_ok."},
           "operations": {
             "type": "array",
             "items": {
@@ -117,7 +124,8 @@
         "EXEC_FAILED": {"retryable": true, "fix": "forge binary produced no output. Verify binary is present and executable."},
         "UNKNOWN_TOOL": {"retryable": false, "fix": "Tool name not recognized. Use forge_analyze."},
         "RATE_LIMITED": {"retryable": true, "fix": "Wait retry_after_seconds from error body. Monitor _rate_limit.remaining in prior responses."},
-        "INVALID_ACKNOWLEDGMENT_TOKEN": {"retryable": true, "fix": "Re-run forge_analyze (no token) to obtain a fresh approval_nonce. Tokens expire after 5 minutes and are single-use."}
+        "INVALID_ACKNOWLEDGMENT_TOKEN": {"retryable": true, "fix": "Re-run forge_analyze without approval_request_id (or, on the legacy bridge, without a token) to open a new request. Requests expire after 5 minutes and are single-use."},
+        "APPROVAL_DENIED": {"retryable": false, "fix": "The approver denied this migration. Do not proceed."}
       },
       "rate_limits": {
         "per_ip": "200/hour",
@@ -147,8 +155,8 @@
   "agent_quickstart": [
     "1. Run `forge --describe` to get the full schema of commands and formats.",
     "2. Run `forge forge_analyze --from <schema> --to <schema>` before any migration.",
-    "3. If decision_required is true, surface the analysis and approval_nonce to a human principal.",
-    "4. After human approves, call forge_analyze again with human_acknowledgment_token: <nonce>.",
+    "3. If decision_required is true, surface the analysis and approval_request.request_id to a human principal.",
+    "4. After an approver runs heros-mcp approve <request_id>, call forge_analyze again with approval_request_id: <request_id>.",
     "5. Proceed only when the response includes proceed_ok: true.",
     "6. If has_data_loss is true, treat as decision_required regardless of risk_tier.",
     "7. Check each operation's agent_guidance for specific retry and safe-execution advice."

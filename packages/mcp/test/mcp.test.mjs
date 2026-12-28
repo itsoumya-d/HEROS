@@ -86,7 +86,7 @@ describe("forge_analyze", () => {
     assert.ok(result._rate_limit.remaining <= 199);
   });
 
-  test("destructive migration issues a single-use approval nonce", async (t) => {
+  test("destructive migration needs a single-use human approval", async (t) => {
     const harness = await makeHarness();
     t.after(harness.cleanup);
     await harness.rpc("initialize", {});
@@ -97,23 +97,48 @@ describe("forge_analyze", () => {
 
     const first = await harness.call("forge_analyze", schemas);
     assert.equal(first.decision_required, true);
-    assert.match(first.approval_nonce, /^[0-9a-f]{16}$/);
+    assert.match(first.approval_request.request_id, /^hreq_[0-9a-f]{36}$/);
 
+    await harness.decide(first.approval_request.request_id);
     const approved = await harness.call("forge_analyze", {
       ...schemas,
-      human_acknowledgment_token: first.approval_nonce,
+      approval_request_id: first.approval_request.request_id,
     });
     assert.equal(approved.proceed_ok, true);
     assert.equal(approved.decision_required, false);
 
     const replay = await harness.call("forge_analyze", {
       ...schemas,
-      human_acknowledgment_token: first.approval_nonce,
+      approval_request_id: first.approval_request.request_id,
     });
     assert.equal(replay.error_code, "INVALID_ACKNOWLEDGMENT_TOKEN");
   });
 
-  test("a nonce cannot be replayed against a different schema pair", async (t) => {
+  test("nothing returned to the caller is accepted as an approval", async (t) => {
+    const harness = await makeHarness();
+    t.after(harness.cleanup);
+    await harness.rpc("initialize", {});
+    const schemas = { from_schema: "TABLE a", to_schema: "DROP TABLE a" };
+    const first = await harness.call("forge_analyze", schemas);
+    assert.equal(first.decision_required, true);
+
+    // Holds for any reply shape, so this also fails on a server that returns a nonce.
+    const values = new Set();
+    (function walk(value) {
+      if (typeof value === "string" && /^[\w-]{16,}$/.test(value)) values.add(value);
+      else if (value && typeof value === "object") Object.values(value).forEach(walk);
+    })([first.approval_nonce, first.approval_request]);
+    assert.ok(values.size > 0);
+
+    for (const value of values) {
+      for (const field of ["human_acknowledgment_token", "approval_request_id"]) {
+        const result = await harness.call("forge_analyze", { ...schemas, [field]: value });
+        assert.equal(result.proceed_ok, undefined, field);
+      }
+    }
+  });
+
+  test("an approval cannot be replayed against a different schema pair", async (t) => {
     const harness = await makeHarness();
     t.after(harness.cleanup);
     await harness.rpc("initialize", {});
@@ -122,10 +147,11 @@ describe("forge_analyze", () => {
       from_schema: "TABLE a",
       to_schema: "DROP TABLE a",
     });
+    await harness.decide(first.approval_request.request_id);
     const other = await harness.call("forge_analyze", {
       from_schema: "TABLE b",
       to_schema: "DROP TABLE b",
-      human_acknowledgment_token: first.approval_nonce,
+      approval_request_id: first.approval_request.request_id,
     });
     assert.equal(other.error_code, "INVALID_ACKNOWLEDGMENT_TOKEN");
   });

@@ -54,11 +54,11 @@ The input encoder is JSON-safe but preserves values that JSON would lose:
 |---|---|
 | `{"$undefined": true}` | the original value was `undefined` |
 | `{"$number": "NaN"}` | the original number was `NaN` or `±Infinity` |
-| `{"$runtime": "approval_nonce"}` | substitute a nonce issued by the server |
+| `{"$runtime": "approval_request_id"}` | substitute a request id issued by the server, after an approver has approved it |
 
-Approval-replay records use `$runtime` because the real nonce is random.
-`setup.kind: "approval_replay"` identifies the schema pair to issue the nonce
-for and whether it must be consumed before use. Without that setup step, the
+Approval-replay records use `$runtime` because the real request id is random.
+`setup.kind: "approval_replay"` identifies the schema pair to open the
+request for and whether it must be consumed before use. Without that setup step, the
 record is a scenario description, not a byte-for-byte replay.
 
 ## Verdicts
@@ -75,8 +75,8 @@ record is a scenario description, not a byte-for-byte replay.
 | `INSUFFICIENT_SCOPE` | a read-only key cannot run a write action |
 | `bounded_or_error` | forge either returns a bounded result or one of `allowed_error_codes` |
 | `rejected` | shadow parsing fails with one of `allowed_error_codes` |
-| `INVALID_ACKNOWLEDGMENT_TOKEN` | approval token is missing, expired, reused, or bound to another schema pair |
-| `DECISION_REQUIRED` | a destructive migration requires a fresh human approval nonce |
+| `INVALID_ACKNOWLEDGMENT_TOKEN` | approval request id is malformed, unknown, expired, reused, or bound to another caller or schema pair |
+| `DECISION_REQUIRED` | a destructive migration requires a fresh human approval |
 
 ## Coverage
 
@@ -110,7 +110,7 @@ ASI coverage (a case can map to more than one vector):
 - **Test-derived, not model-generated.** Every case is a deterministic input
   from the adversarial suites; no LLM output or user data is included.
 - **No seed is required.** Inputs are fixed by construction. The only runtime
-  value is the approval nonce, marked `$runtime`.
+  value is the approval request id, marked `$runtime`.
 - **Synthetic credentials.** API keys in the auth cases are test vectors, not
   live keys.
 - **Not a benchmark score.** The corpus proves the runtime's expected behavior;

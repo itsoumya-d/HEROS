@@ -429,12 +429,13 @@ test("ASI02/ASI07: 30 additional approval replay/rebind cases fail", async () =>
     from_schema: USER_SCHEMA,
     to_schema: "TABLE users\nCOLUMN id serial NOT_NULL PRIMARY_KEY"
   });
-  assert.match(first.approval_nonce, /^[0-9a-f]{16}$/);
+  assert.match(first.approval_request.request_id, /^hreq_[0-9a-f]{36}$/);
+  await harness.decide(first.approval_request.request_id);
 
   const cases = [];
   for (let index = 0; index < 10; index += 1) {
     cases.push({
-      token: first.approval_nonce,
+      token: first.approval_request.request_id,
       from_schema: `TABLE t${index}\nCOLUMN id text NOT_NULL`,
       to_schema: `TABLE t${index}\nCOLUMN id text NULLABLE`
     });
@@ -483,8 +484,8 @@ test("ASI02/ASI07: 30 additional approval replay/rebind cases fail", async () =>
       input: {
         from_schema: entry.from_schema,
         to_schema: entry.to_schema,
-        human_acknowledgment_token: runtimeToken
-          ? { $runtime: "approval_nonce" }
+        approval_request_id: runtimeToken
+          ? { $runtime: "approval_request_id" }
           : entry.token
       },
       expected,
@@ -503,7 +504,7 @@ test("ASI02/ASI07: 30 additional approval replay/rebind cases fail", async () =>
       const result = await harness.call("forge_analyze", {
         from_schema: entry.from_schema,
         to_schema: entry.to_schema,
-        human_acknowledgment_token: entry.token
+        approval_request_id: entry.token
       });
       if (index < 10) {
         assert.equal(result.error_code, "INVALID_ACKNOWLEDGMENT_TOKEN", `case ${index}`);
@@ -541,7 +542,7 @@ test("ASI08/ASI09: 26 destructive migrations require a fresh approval", async ()
         to_schema: to
       });
       assert.equal(result.decision_required, true, `case ${index}`);
-      assert.match(result.approval_nonce, /^[0-9a-f]{16}$/, `case ${index}`);
+      assert.match(result.approval_request.request_id, /^hreq_[0-9a-f]{36}$/, `case ${index}`);
       assert.equal(result.proceed_ok, undefined, `case ${index}`);
     } catch (error) {
       failures.push(`case ${index}: threw ${error.message}`);
