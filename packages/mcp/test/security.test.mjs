@@ -6,7 +6,6 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  ApprovalStore,
   RateLimiter,
   authenticate,
   parseApiKey,
@@ -99,26 +98,5 @@ describe("RateLimiter", () => {
     const result = limiter.check("disabled:session", 0, 5);
     assert.equal(result.allowed, false);
     assert.equal(result.resetAt > 0, true);
-  });
-});
-
-describe("ApprovalStore", () => {
-  test("nonces are single-use, schema-bound, and expire", () => {
-    let now = 1000;
-    const store = new ApprovalStore({ ttlMs: 100, now: () => now });
-    const nonce = store.issue("TABLE a", "DROP TABLE a");
-    assert.match(nonce, /^[0-9a-f]{16}$/);
-
-    assert.equal(store.consume(nonce, "TABLE a", "DROP TABLE a").ok, true);
-    assert.equal(store.consume(nonce, "TABLE a", "DROP TABLE a").ok, false);
-
-    const second = store.issue("TABLE a", "DROP TABLE a");
-    assert.equal(store.consume(second, "TABLE b", "DROP TABLE b").ok, false);
-
-    const third = store.issue("TABLE a", "DROP TABLE a");
-    now += 101;
-    const expired = store.consume(third, "TABLE a", "DROP TABLE a");
-    assert.equal(expired.ok, false);
-    assert.match(expired.reason, /expired/i);
   });
 });

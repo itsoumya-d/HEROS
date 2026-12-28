@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2024-2026 Soumya Debnath
 //
-// Authentication, rate limiting, approval nonces, and audit receipts. These
+// Authentication, rate limiting, and audit receipts. These
 // mirror the invariants enforced by the bash bridges, without requiring bash,
 // jq, awk, flock, or GNU coreutils.
 
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { ToolError } from "./errors.js";
 import { appendAudit } from "./io.js";
 
 const API_KEY_PATTERN = /^heros_(ro|rw)_([0-9a-f]{32})_([0-9a-f]{32})$/;
-const NONCE_PATTERN = /^[0-9a-f]{16}$/;
 
 export function parseApiKey(key) {
   if (typeof key !== "string") return null;
@@ -143,66 +142,6 @@ export class RateLimiter {
 
     this.buckets.set(key, bucket);
     return { allowed: false, remaining: 0, resetAt, limit };
-  }
-}
-
-export function schemaHash(schema) {
-  return createHash("sha256").update(schema).digest("hex").slice(0, 16);
-}
-
-export class ApprovalStore {
-  constructor({ ttlMs = 300_000, now = () => Date.now() } = {}) {
-    this.ttlMs = ttlMs;
-    this.now = now;
-    this.pending = new Map();
-  }
-
-  issue(fromSchema, toSchema) {
-    const nonce = randomBytes(8).toString("hex");
-    this.pending.set(nonce, {
-      fromHash: schemaHash(fromSchema),
-      toHash: schemaHash(toSchema),
-      expiresAt: this.now() + this.ttlMs,
-    });
-    this.sweep();
-    return nonce;
-  }
-
-  consume(nonce, fromSchema, toSchema) {
-    if (typeof nonce !== "string" || !NONCE_PATTERN.test(nonce)) {
-      return { ok: false, reason: "Token format invalid. Expected 16 hex characters." };
-    }
-    const record = this.pending.get(nonce);
-    if (!record) {
-      return {
-        ok: false,
-        reason:
-          "Token not recognized or already used. Re-run forge_analyze without a token to obtain a fresh one.",
-      };
-    }
-    if (this.now() > record.expiresAt) {
-      this.pending.delete(nonce);
-      return { ok: false, reason: "Token expired (5-minute TTL)." };
-    }
-    if (
-      record.fromHash !== schemaHash(fromSchema) ||
-      record.toHash !== schemaHash(toSchema)
-    ) {
-      this.pending.delete(nonce);
-      return {
-        ok: false,
-        reason: "Token does not match this schema pair.",
-      };
-    }
-    this.pending.delete(nonce);
-    return { ok: true };
-  }
-
-  sweep() {
-    const now = this.now();
-    for (const [nonce, record] of this.pending) {
-      if (record.expiresAt < now) this.pending.delete(nonce);
-    }
   }
 }
 

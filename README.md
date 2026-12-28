@@ -176,7 +176,7 @@ client.close()
 
 Tool names are unchanged: `forge_analyze`, `ledger_register`,
 `ledger_invoice_create`, `ledger_invoice_list`, `ledger_invoice_count`.
-Human approval nonces, idempotency, rate limits, HMAC API-key auth, and audit
+Signed human approvals, idempotency, rate limits, HMAC API-key auth, and audit
 receipts are enforced by the bridge.
 
 The original bash bridges (`forge/mcp-bridge.sh`, `ledger/mcp-bridge.sh`) remain

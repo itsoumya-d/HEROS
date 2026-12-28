@@ -9,8 +9,8 @@ import {
   rpcResult,
   toolContent,
 } from "./errors.js";
+import { ApprovalStore } from "./approvals.js";
 import {
-  ApprovalStore,
   RateLimiter,
   auditFailure,
   authenticate,

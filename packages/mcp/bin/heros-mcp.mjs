@@ -8,6 +8,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
+import { ApprovalStore, loadApprovers } from "../src/approvals.js";
+import { runDecision } from "../src/approve-cli.js";
 import { createMcpServer, SERVER_VERSION } from "../src/server.js";
 import { createHttpServer } from "../src/http.js";
 import { runStdio } from "../src/stdio.js";
@@ -22,6 +24,7 @@ function printHelp() {
 Usage:
   heros-mcp [--stdio] [--data-dir <dir>] [--forge-bin <path>] [--ledger-bin <path>]
   heros-mcp --http [--host 127.0.0.1] [--port 8787] [options]
+  heros-mcp approve|deny <request_id> --as <approver> --key <private-key.pem> [--data-dir <dir>]
 
 Transports:
   --stdio              JSON-RPC over stdin/stdout (default)
@@ -33,12 +36,16 @@ Options:
   --data-dir <dir>     Ledger state directory (default $HEROS_DATA_DIR or cwd)
   --forge-bin <path>   forge executable (default $HEROS_FORGE_BIN or "forge")
   --ledger-bin <path>  ledger executable (default $HEROS_LEDGER_BIN or "ledger")
+  --approvers <dir>    Ed25519 public keys of the people who may approve risky
+                       migrations, one <approver>.pem each (default
+                       $HEROS_APPROVERS_DIR; none means nothing can be approved)
   --help               Show this help
   --version            Print the bridge version
 
 Environment:
   HEROS_DATA_DIR, HEROS_FORGE_BIN, HEROS_LEDGER_BIN, FORGE_BIN, LEDGER_BIN,
-  HEROS_HMAC_SEED, HEROS_API_KEY, HEROS_MCP_ALLOW_ORIGIN
+  HEROS_HMAC_SEED, HEROS_API_KEY, HEROS_MCP_ALLOW_ORIGIN, HEROS_APPROVERS_DIR
+  For approve and deny: HEROS_APPROVER, HEROS_APPROVER_KEY_FILE
 
 Examples:
   heros-mcp --stdio
@@ -60,6 +67,7 @@ function parseArgs(argv) {
       process.env.HEROS_LEDGER_BIN ??
       process.env.LEDGER_BIN ??
       "ledger",
+    approversDir: process.env.HEROS_APPROVERS_DIR,
   };
 
   for (let index = 0; index < argv.length; index++) {
@@ -94,6 +102,9 @@ function parseArgs(argv) {
         break;
       case "--ledger-bin":
         options.ledgerBin = next();
+        break;
+      case "--approvers":
+        options.approversDir = resolve(next());
         break;
       case "--help":
       case "-h":
@@ -150,6 +161,12 @@ function makeRunner(label, bin) {
 }
 
 async function main() {
+  const [command, ...rest] = process.argv.slice(2);
+  if (command === "approve" || command === "deny") {
+    await runDecision(command, rest);
+    return;
+  }
+
   const options = parseArgs(process.argv.slice(2));
 
   const forgeManifestPath =
@@ -164,12 +181,17 @@ async function main() {
     loadManifest(ledgerManifestPath, "ledger"),
   ]);
 
+  const approvers = options.approversDir
+    ? await loadApprovers(options.approversDir)
+    : new Map();
+
   const server = createMcpServer({
     forgeManifest,
     ledgerManifest,
     runForge: makeRunner("forge", options.forgeBin),
     runLedger: makeRunner("ledger", options.ledgerBin),
     dataDir: options.dataDir,
+    approvals: new ApprovalStore({ approvers }),
   });
 
   if (options.transport === "stdio") {

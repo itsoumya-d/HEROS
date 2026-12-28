@@ -30,6 +30,12 @@ Zero v0.1.x has no `world.in`. The bridge passes schemas as CLI arguments. This 
 
 ## 2. V39 Fix: human_acknowledgment_token
 
+> **Superseded in `packages/mcp`.** The design below returns the nonce to the
+> calling agent, which can send it back with no human involved, so it does not
+> prove approval. `packages/mcp` now uses a signed approver decision instead; see
+> [Human approval](../packages/mcp/README.md#human-approval). Only the legacy
+> `forge/mcp-bridge.sh` still works as described here.
+
 ### 2.1 Design
 
 A new optional parameter `human_acknowledgment_token` is added to `forge_analyze`. When the analysis result has `decision_required: true`, agents MUST provide this token on a second call to receive a `proceed_ok: true` authorization — without which any downstream execution tool (not yet built) can verify authorization was granted.

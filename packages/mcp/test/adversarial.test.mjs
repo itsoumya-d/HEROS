@@ -591,28 +591,29 @@ test("ASI05: 30 malformed shadow schemas fail without executing SQL", async () =
   report(failures, "shadow", schemas.length);
 });
 
-test("ASI02/ASI07: 30 approval tokens cannot be replayed or rebound", async () => {
+test("ASI02/ASI07: 30 approval request ids cannot be replayed or rebound", async () => {
   const first = await harness.call("forge_analyze", {
     from_schema: USER_SCHEMA,
     to_schema: DROP_EMAIL_SCHEMA
   });
-  assert.match(first.approval_nonce, /^[0-9a-f]{16}$/);
+  assert.match(first.approval_request.request_id, /^hreq_[0-9a-f]{36}$/);
+  await harness.decide(first.approval_request.request_id);
   const approved = await harness.call("forge_analyze", {
     from_schema: USER_SCHEMA,
     to_schema: DROP_EMAIL_SCHEMA,
-    human_acknowledgment_token: first.approval_nonce
+    approval_request_id: first.approval_request.request_id
   });
   assert.equal(approved.proceed_ok, true);
 
   const cases = [];
   cases.push({
-    token: first.approval_nonce,
+    token: first.approval_request.request_id,
     from_schema: USER_SCHEMA,
     to_schema: DROP_EMAIL_SCHEMA
   });
   for (let index = 0; index < 9; index += 1) {
     cases.push({
-      token: first.approval_nonce,
+      token: first.approval_request.request_id,
       from_schema: `TABLE t${index}\nCOLUMN id text NOT_NULL`,
       to_schema: `TABLE t${index}\nCOLUMN id text NULLABLE`
     });
@@ -660,7 +661,7 @@ test("ASI02/ASI07: 30 approval tokens cannot be replayed or rebound", async () =
       : entry.token === null
         ? "OK"
         : "INVALID_ACKNOWLEDGMENT_TOKEN";
-    const runtimeToken = entry.token === first.approval_nonce;
+    const runtimeToken = entry.token === first.approval_request.request_id;
     recordCase({
       group: "approval-base",
       index,
@@ -673,8 +674,8 @@ test("ASI02/ASI07: 30 approval tokens cannot be replayed or rebound", async () =
         ...(entry.token === undefined
           ? {}
           : {
-              human_acknowledgment_token: runtimeToken
-                ? { $runtime: "approval_nonce" }
+              approval_request_id: runtimeToken
+                ? { $runtime: "approval_request_id" }
                 : entry.token
             })
       },
@@ -696,7 +697,7 @@ test("ASI02/ASI07: 30 approval tokens cannot be replayed or rebound", async () =
         to_schema: entry.to_schema,
         ...(entry.token === undefined
           ? {}
-          : { human_acknowledgment_token: entry.token })
+          : { approval_request_id: entry.token })
       });
       if (
         typeof entry.token === "number" ||

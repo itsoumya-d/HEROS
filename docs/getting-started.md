@@ -177,9 +177,9 @@ The Zero ledger binary is pure compute and does not own disk state. For agent-fa
 | `NOTABLE` | Minor impact (brief lock, no data loss) | Log and proceed |
 | `MEDIUM` | Requires care (NOT NULL backfill) | Plan backfill migration |
 | `HIGH` | Significant lock or constraint (FK, PRIMARY KEY, set NOT NULL) | Require human review |
-| `CRITICAL` | Irreversible data loss | Hard stop — require `human_acknowledgment_token` |
+| `CRITICAL` | Irreversible data loss | Hard stop — require a human approval |
 
-When `decision_required: true`, the agent MUST obtain a `human_acknowledgment_token` before proceeding. forge will issue a nonce on first call; present it on the second call after human sign-off.
+When `decision_required: true`, the agent MUST stop until a human has approved. With `packages/mcp`, the reply carries an `approval_request.request_id` that approves nothing by itself: a person signs with `heros-mcp approve <request_id>`, then the agent repeats the call with `approval_request_id`. See [Human approval](../packages/mcp/README.md#human-approval). The legacy `forge/mcp-bridge.sh` returns an `approval_nonce` to the agent, which can send it back without asking anyone, so do not treat its `proceed_ok` as proof of approval.
 
 ---
 

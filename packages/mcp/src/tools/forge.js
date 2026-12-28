@@ -7,7 +7,7 @@ import { analyzeShadow, ShadowError } from "../shadow.js";
 
 const MAX_SCHEMA_BYTES = 65_536;
 const MAX_REQUEST_ID = 512;
-const MAX_ACK_TOKEN = 64;
+const MAX_APPROVAL_REQUEST_ID = 64;
 
 function definitionFromManifest(tool) {
   return {
@@ -105,6 +105,29 @@ function rateLimitField(limit) {
   };
 }
 
+// An approval belongs to the caller that asked: its API key, or its session.
+function requesterOf(ctx) {
+  return ctx.auth?.keyId ? `key:${ctx.auth.keyId}` : `session:${ctx.sessionId}`;
+}
+
+// The caller only gets a reference. It cannot approve anything.
+function approvalRequired(result, pending) {
+  if (!pending) {
+    return {
+      ...result,
+      decision_required: true,
+      approval_prompt:
+        "Migration has data loss or critical risk. Human sign-off required, and this server has no approver configured, so it cannot be approved here. Stop and tell the human principal.",
+    };
+  }
+  return {
+    ...result,
+    decision_required: true,
+    approval_request: pending,
+    approval_prompt: `Migration has data loss or critical risk. Human sign-off required. Ask the human principal to review it and run: heros-mcp approve ${pending.request_id}. Then repeat this call with approval_request_id. The id approves nothing by itself.`,
+  };
+}
+
 export function createForgeTools({
   manifest,
   runForge,
@@ -174,29 +197,40 @@ export function createForgeTools({
           requestId = args.request_id;
         }
 
-        let acknowledgmentToken;
         if (
           args.human_acknowledgment_token !== undefined &&
           args.human_acknowledgment_token !== null
         ) {
-          if (typeof args.human_acknowledgment_token !== "string") {
+          throw new ToolError(
+            "INVALID_ACKNOWLEDGMENT_TOKEN",
+            "human_acknowledgment_token is no longer accepted. Send approval_request_id after an approver has decided the request.",
+            { retryable: false }
+          );
+        }
+
+        let approvalRequestId;
+        if (
+          args.approval_request_id !== undefined &&
+          args.approval_request_id !== null
+        ) {
+          if (typeof args.approval_request_id !== "string") {
             throw new ToolError(
               "INVALID_INPUT",
-              "human_acknowledgment_token must be a string",
-              { field: "human_acknowledgment_token", retryable: false }
+              "approval_request_id must be a string",
+              { field: "approval_request_id", retryable: false }
             );
           }
           if (
-            Buffer.byteLength(args.human_acknowledgment_token, "utf8") >
-            MAX_ACK_TOKEN
+            Buffer.byteLength(args.approval_request_id, "utf8") >
+            MAX_APPROVAL_REQUEST_ID
           ) {
             throw new ToolError(
               "INVALID_INPUT",
-              "human_acknowledgment_token exceeds 64 bytes",
-              { field: "human_acknowledgment_token", retryable: false }
+              "approval_request_id exceeds 64 bytes",
+              { field: "approval_request_id", retryable: false }
             );
           }
-          acknowledgmentToken = args.human_acknowledgment_token;
+          approvalRequestId = args.approval_request_id;
         }
 
         const cliArgs = [
@@ -268,32 +302,45 @@ export function createForgeTools({
           };
         }
 
-        if (acknowledgmentToken !== undefined) {
-          const redemption = approvals.consume(
-            acknowledgmentToken,
+        if (approvalRequestId !== undefined) {
+          const redemption = await approvals.redeem({
+            requestId: approvalRequestId,
+            requester: requesterOf(ctx),
             fromSchema,
-            toSchema
-          );
-          if (!redemption.ok) {
+            toSchema,
+          });
+          if (redemption.status === "invalid") {
             return {
               error_code: "INVALID_ACKNOWLEDGMENT_TOKEN",
               error: redemption.reason,
               retryable: true,
             };
           }
-          result = {
-            ...result,
-            proceed_ok: true,
-            decision_required: false,
-          };
+          if (redemption.status === "denied") {
+            return {
+              error_code: "APPROVAL_DENIED",
+              error: "The approver denied this migration.",
+              retryable: false,
+            };
+          }
+          result =
+            redemption.status === "approved"
+              ? {
+                  ...result,
+                  proceed_ok: true,
+                  decision_required: false,
+                  approval: redemption.approval,
+                }
+              : approvalRequired(result, redemption.view);
         } else if (result.decision_required === true) {
-          const nonce = approvals.issue(fromSchema, toSchema);
-          result = {
-            ...result,
-            approval_nonce: nonce,
-            approval_prompt:
-              "Migration has data loss or critical risk. Human sign-off required. Pass this nonce as human_acknowledgment_token after the human principal approves.",
-          };
+          const pending = await approvals.request({
+            dataDir: ctx.dataDir,
+            requester: requesterOf(ctx),
+            requestedBy: ctx.auth?.keyId || "anonymous",
+            fromSchema,
+            toSchema,
+          });
+          result = approvalRequired(result, pending);
         }
 
         result = {

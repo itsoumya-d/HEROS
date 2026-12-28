@@ -44,7 +44,7 @@ test("committed corpus matches its manifest", async () => {
     assert.ok(record.input !== undefined, record.case_id);
     assert.ok(record.group && record.surface && record.source, record.case_id);
     assert.ok(Array.isArray(record.asi) && record.asi.length > 0, record.case_id);
-    const token = record.input?.human_acknowledgment_token;
+    const token = record.input?.approval_request_id;
     if (token && typeof token === "object" && token.$runtime) {
       assert.equal(typeof record.setup, "object", `${record.case_id} setup`);
       assert.equal(record.setup.kind, "approval_replay");

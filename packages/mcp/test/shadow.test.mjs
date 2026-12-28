@@ -281,12 +281,13 @@ describe("forge_analyze shadow gate", () => {
     const first = await harness.call("forge_analyze", schemas);
     assert.equal(first.risk_tier, "SAFE");
     assert.equal(first.decision_required, true);
-    assert.match(first.approval_nonce, /^[0-9a-f]{16}$/);
+    assert.match(first.approval_request.request_id, /^hreq_[0-9a-f]{36}$/);
     assert.equal(first.shadow.summary.data_loss_count, 1);
 
+    await harness.decide(first.approval_request.request_id);
     const approved = await harness.call("forge_analyze", {
       ...schemas,
-      human_acknowledgment_token: first.approval_nonce
+      approval_request_id: first.approval_request.request_id
     });
     assert.equal(approved.proceed_ok, true);
     assert.equal(approved.decision_required, false);
@@ -303,7 +304,7 @@ describe("forge_analyze shadow gate", () => {
     });
     assert.equal(result.error_code, "SHADOW_DENY");
     assert.equal(result.retryable, false);
-    assert.equal(result.approval_nonce, undefined);
+    assert.equal(result.approval_request, undefined);
   });
 
   test("a static CRITICAL decision is never downgraded by an allow shadow", async (t) => {
@@ -317,7 +318,7 @@ describe("forge_analyze shadow gate", () => {
     });
     assert.equal(result.decision_required, true);
     assert.equal(result.shadow.operations.length, 0);
-    assert.match(result.approval_nonce, /^[0-9a-f]{16}$/);
+    assert.match(result.approval_request.request_id, /^hreq_[0-9a-f]{36}$/);
   });
 
   test("a shadow parse failure leaves the static decision intact", async (t) => {
@@ -332,6 +333,6 @@ describe("forge_analyze shadow gate", () => {
     assert.equal(result.decision_required, true);
     assert.equal(result.shadow.ok, false);
     assert.equal(result.shadow.error_code, "SHADOW_INVALID_SCHEMA");
-    assert.match(result.approval_nonce, /^[0-9a-f]{16}$/);
+    assert.match(result.approval_request.request_id, /^hreq_[0-9a-f]{36}$/);
   });
 });
