@@ -37,13 +37,30 @@ try {
   }, "demo-agent-key");
   assert.equal(challenge.error_code, "APPROVAL_REQUIRED");
 
-  const approved = await callAction(started.url, {
+  const requestId = challenge.approval.request_id;
+  const retry = {
     name: "checkout.apply_discount",
     input: { code: "SAVE-25" },
-    approvalToken: challenge.approval.approval_token
-  }, "demo-agent-key");
+    approvalRequestId: requestId
+  };
+
+  // The agent cannot approve its own request.
+  const early = await callAction(started.url, retry, "demo-agent-key");
+  assert.equal(early.error_code, "APPROVAL_REQUIRED");
+  const selfApproval = await decide(started.url, requestId, "demo-agent-key");
+  assert.equal(selfApproval.error_code, "UNAUTHORIZED");
+
+  // The approver reads the exact input from its own route, then decides.
+  const inbox = await getJson(`${started.url}/heros/approvals`, "demo-approver-key");
+  assert.deepEqual(inbox.requests[0].input, { code: "SAVE-25" });
+  const decision = await decide(started.url, requestId, "demo-approver-key");
+  assert.equal(decision.ok, true);
+
+  const approved = await callAction(started.url, retry, "demo-agent-key");
   assert.equal(approved.ok, true);
+  assert.equal(approved.receipt.principal, "agent:demo");
   assert.equal(approved.receipt.approval.required, true);
+  assert.equal(approved.receipt.approval.approved_by, "user:demo-approver");
 
   const cart = await getJson(`${started.url}/cart`);
   assert.equal(cart.cart.length, 1);
@@ -59,8 +76,22 @@ try {
   await new Promise((resolve) => started.server.close(resolve));
 }
 
-async function getJson(url) {
-  const response = await fetch(url);
+async function getJson(url, apiKey = "") {
+  const response = await fetch(url, {
+    headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {}
+  });
+  return response.json();
+}
+
+async function decide(url, requestId, apiKey) {
+  const response = await fetch(`${url}/heros/approvals`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${apiKey}`
+    },
+    body: JSON.stringify({ requestId, decision: "approve" })
+  });
   return response.json();
 }
 

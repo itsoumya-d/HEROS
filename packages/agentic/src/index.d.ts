@@ -149,7 +149,7 @@ export interface FailureResponse {
   retryable: boolean;
   issues?: string[];
   approval?: {
-    approval_token: string;
+    request_id: string;
     action: string;
     expires_at: string;
   };
@@ -166,29 +166,68 @@ export interface ReceiptStore {
   list(): Promise<Receipt[]>;
 }
 
+export interface ApprovalRecord {
+  request_id: string;
+  action: string;
+  input_hash: string;
+  principal: string;
+  status: "pending" | "approved" | "denied";
+  expires_at: string;
+  decided_by: string | null;
+  decided_at: string | null;
+  used_at: string | null;
+}
+
 export interface ApprovalStore {
-  issue(request: {
+  request(request: {
     action: string;
     inputHash: string;
-    principal?: string;
+    principal: string;
     now?: Date;
-  }): Promise<{
-    approval_token: string;
-    action: string;
-    expires_at: string;
-  }>;
+  }): Promise<ApprovalRecord>;
+  get(requestId: string): Promise<ApprovalRecord | null>;
+  decide(request: {
+    requestId: string;
+    decision: "approved" | "denied";
+    approver: string;
+    now?: Date;
+  }): Promise<{ ok: boolean; reason?: string }>;
   redeem(request: {
-    approvalToken: string;
+    requestId: string;
     action: string;
     inputHash: string;
+    principal: string;
     now?: Date;
   }): Promise<{
     ok: boolean;
     reason?: string;
+    expires_at?: string;
     approved_by?: string;
     approved_at?: string;
     token_hash?: string;
   }>;
+}
+
+export interface PendingApproval {
+  request_id: string;
+  action: string;
+  input_hash: string;
+  principal: string;
+  expires_at: string;
+}
+
+export type AuthorizeApproverCallback = (request: {
+  decision: "approved" | "denied";
+  request: PendingApproval;
+  context: JsonObject;
+}) => false | { ok?: boolean; principal: string } | Promise<false | { ok?: boolean; principal: string }>;
+
+export interface ApprovalDecision {
+  ok: true;
+  request_id: string;
+  action: string;
+  status: "approved" | "denied";
+  decided_by: string;
 }
 
 export interface AgenticAppOptions {
@@ -199,6 +238,12 @@ export interface AgenticAppOptions {
   authorize?: AuthorizeCallback;
   receiptStore?: ReceiptStore;
   approvalStore?: ApprovalStore;
+  /** Identifies the approver. Without it, every approve() and deny() is refused. */
+  authorizeApprover?: AuthorizeApproverCallback;
+  /** Delivers a new request to approvers, with the exact input that will run. */
+  onApprovalRequest?: (request: PendingApproval & { input: JsonObject }) => void | Promise<void>;
+  /** Lets the requesting principal approve its own action. Default false. */
+  allowSelfApproval?: boolean;
   clock?: () => Date;
 }
 
@@ -254,8 +299,10 @@ export class AgenticApp {
     input?: JsonObject;
     context?: JsonObject;
     idempotencyKey?: string;
-    approvalToken?: string;
+    approvalRequestId?: string;
   }): Promise<ExecuteResponse>;
+  approve(request: { requestId: string; context?: JsonObject }): Promise<ApprovalDecision | FailureResponse>;
+  deny(request: { requestId: string; context?: JsonObject }): Promise<ApprovalDecision | FailureResponse>;
 }
 
 export interface MerkleProof {

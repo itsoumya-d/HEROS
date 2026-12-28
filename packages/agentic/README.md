@@ -102,7 +102,7 @@ app.post("/heros/actions", async (req, res) => {
       apiKey: req.headers.authorization?.replace("Bearer ", "")
     },
     idempotencyKey: req.body.idempotencyKey,
-    approvalToken: req.body.approvalToken
+    approvalRequestId: req.body.approvalRequestId
   });
   res.json(response);
 });
@@ -150,7 +150,52 @@ Set `authRequired: true` on protected actions. The app-level `authorize` callbac
 
 ## Approval
 
-Set `approvalRequired: true` when an action needs a human decision before execution. The first call returns `APPROVAL_REQUIRED` with an `approval_token`. After a human approves the request, pass that token to `execute()`. Tokens are bound to the action name and input hash, expire, and can be used once.
+Set `approvalRequired: true` when an action needs a human decision before execution. The requester asks, an approver decides on a separate channel, and the requester repeats the call.
+
+```js
+const heros = createAgenticApp({
+  authorize: ({ context }) => context.apiKey === process.env.AGENT_API_KEY
+    ? { principal: "agent:shop" }
+    : false,
+  // Who may approve. Without this callback every approval is refused.
+  authorizeApprover: ({ context }) => context.session?.role === "approver"
+    ? { principal: `user:${context.session.userId}` }
+    : false,
+  // Tell the approver. `input` is exactly what will run.
+  onApprovalRequest: async ({ request_id, action, input, principal, expires_at }) => {
+    await notifyApprovers({ request_id, action, input, principal, expires_at });
+  }
+});
+
+// Your approver page. The session must come from a login the agent does not have.
+app.post("/approvals/:id", async (req, res) => {
+  const context = { session: { userId: req.session.userId, role: req.session.role } };
+  res.json(await heros.approve({ requestId: req.params.id, context }));
+});
+```
+
+1. The first `execute()` returns `APPROVAL_REQUIRED` with `approval: { request_id, action, expires_at }`. The `request_id` is a reference. It approves nothing, and nothing else in the reply does either.
+2. The approver calls `approve({ requestId, context })` or `deny({ requestId, context })`. Neither is reachable through `execute()` or listed in `manifest()`.
+3. The requester calls `execute()` again with the same input and `approvalRequestId`. While undecided it gets `APPROVAL_REQUIRED` again; after a refusal it gets `APPROVAL_DENIED`.
+
+An approval is bound to the requesting principal, the action name, and the input hash. It expires (five minutes from the request by default, set `ttlMs` on the store) and works once. The receipt's `approved_by` is the principal returned by `authorizeApprover`.
+
+The requesting principal cannot approve its own action (`SELF_APPROVAL_FORBIDDEN`). If your agent runs under its user's principal, give the agent its own, such as `agent:maya`. `allowSelfApproval: true` turns the check off; the receipt then shows the same name twice.
+
+What the SDK cannot check: that the approver credential is out of the agent's reach. An agent that can read the approver's session, or write the approval store file, can still approve itself. Show approvers the `input` from `onApprovalRequest`, not the agent's description of it.
+
+### Moving from approval tokens
+
+Earlier versions returned an `approval_token` to the caller, which let an agent approve itself. That token is gone and there is no option to bring it back.
+
+| Before | Now |
+|---|---|
+| `response.approval.approval_token` | `response.approval.request_id`, a reference only |
+| `execute({ approvalToken })` | an approver calls `approve()`, then `execute({ approvalRequestId })`; `approvalToken` is refused |
+| `approved_by` was the requester | `approved_by` is the approver |
+| custom store: `issue()`, `redeem()` | `request()`, `get()`, `decide()`, `redeem()`; an older store throws at startup |
+
+Requests that were pending in an `approvals.json` written by an earlier version must be made again.
 
 ## Idempotency
 
@@ -264,13 +309,13 @@ const heros = createAgenticApp({
 });
 ```
 
-The file stores persist receipts, idempotency records, and approval tokens across process restarts. They use host-local lock files so concurrent processes on one machine do not lose updates. They are **not** a distributed lock: use a database-backed store when multiple hosts write to the same action surface, and read `THREAT_MODEL.md` for the remaining limits.
+The file stores persist receipts, idempotency records, and approval requests across process restarts. They use host-local lock files so concurrent processes on one machine do not lose updates. They are **not** a distributed lock: use a database-backed store when multiple hosts write to the same action surface, and read `THREAT_MODEL.md` for the remaining limits.
 
 ## Production Checklist
 
 - Keep actions explicit; do not expose arbitrary DOM clicks or free-form code execution.
 - Require auth for all state-changing actions.
-- Require approval for destructive or high-value actions.
+- Require approval for destructive or high-value actions, and keep the approver credential where the agent process cannot read it.
 - Use strict schemas with `additionalProperties: false`, length limits, charset limits, and `safeText: true` on user-facing strings.
 - Persist receipts and idempotency records outside process memory.
 - Keep the receipt file on one host, or use a database-backed store when multiple hosts write.

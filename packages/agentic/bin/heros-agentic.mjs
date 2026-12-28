@@ -276,7 +276,7 @@ const server = createServer(async (req, res) => {
         apiKey: parseBearer(req.headers.authorization || "")
       },
       idempotencyKey: body.value.idempotencyKey,
-      approvalToken: body.value.approvalToken
+      approvalRequestId: body.value.approvalRequestId
     });
     return sendJson(res, response.ok ? 200 : 400, response);
   }

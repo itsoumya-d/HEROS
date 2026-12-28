@@ -43,6 +43,7 @@ The server prints a local URL. The sample exposes:
 
 - `GET /heros/manifest`
 - `POST /heros/actions`
+- `GET` and `POST /heros/approvals` (approver key only)
 - `GET /cart`
 
 The protected action endpoint expects:
@@ -63,7 +64,8 @@ The demo route tests verify:
 - public catalog search works without auth
 - protected cart writes reject missing or bad auth
 - idempotency replay returns the original receipt
-- approval challenges can be redeemed exactly once
+- approvals are bound to the input that was approved
+- the agent key cannot approve its own request
 
 ## Demo Flow
 
@@ -73,7 +75,9 @@ The demo route tests verify:
 4. Call `cart.add_item` with auth and receive a receipt.
 5. Retry `cart.add_item` with the same idempotency key and receive the original receipt.
 6. Call `checkout.apply_discount` and receive `APPROVAL_REQUIRED`.
-7. Retry with the approval token and receive a successful receipt.
+7. Try to approve with the agent key and receive `UNAUTHORIZED`.
+8. Approve the request with the separate approver key.
+9. Retry with `approvalRequestId` and receive a receipt that names the approver.
 
 ## Boundary
 

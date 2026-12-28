@@ -12,6 +12,8 @@ export function createDemoApp() {
     cart: [],
     discount: null
   };
+  // The approver's inbox. Only the approver route below reads it.
+  const inbox = new Map();
 
   const agenticApp = createAgenticApp({
     name: "heros-agentic-site-demo",
@@ -25,6 +27,12 @@ export function createDemoApp() {
         };
       }
       return false;
+    },
+    // A separate credential. The agent key is refused here.
+    authorizeApprover: ({ context }) =>
+      context.apiKey === "demo-approver-key" ? { principal: "user:demo-approver" } : false,
+    onApprovalRequest: (request) => {
+      inbox.set(request.request_id, request);
     }
   });
 
@@ -135,12 +143,13 @@ export function createDemoApp() {
 
   return {
     agenticApp,
+    inbox,
     state
   };
 }
 
 export async function createDemoServer({ port = 0 } = {}) {
-  const { agenticApp, state } = createDemoApp();
+  const { agenticApp, inbox, state } = createDemoApp();
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url || "/", `http://${req.headers.host || "127.0.0.1"}`);
@@ -173,9 +182,41 @@ export async function createDemoServer({ port = 0 } = {}) {
           apiKey: parseBearer(req.headers.authorization || "")
         },
         idempotencyKey: body.value.idempotencyKey,
-        approvalToken: body.value.approvalToken
+        approvalRequestId: body.value.approvalRequestId
       });
       return sendJson(res, response.ok ? 200 : 400, response);
+    }
+
+    if (url.pathname === "/heros/approvals") {
+      const context = { apiKey: parseBearer(req.headers.authorization || "") };
+
+      if (req.method === "GET") {
+        if (context.apiKey !== "demo-approver-key") {
+          return sendJson(res, 403, {
+            ok: false,
+            error_code: "UNAUTHORIZED",
+            error: "Only an approver can read approval requests.",
+            retryable: false
+          });
+        }
+        return sendJson(res, 200, { ok: true, requests: [...inbox.values()] });
+      }
+
+      if (req.method === "POST") {
+        const body = await readJson(req);
+        if (!body.ok || !isPlainObject(body.value)) {
+          return sendBadJson(res);
+        }
+        const decide = body.value.decision === "approve"
+          ? agenticApp.approve
+          : agenticApp.deny;
+        const response = await decide.call(agenticApp, {
+          requestId: body.value.requestId,
+          context
+        });
+        if (response.ok) inbox.delete(response.request_id);
+        return sendJson(res, response.ok ? 200 : 403, response);
+      }
     }
 
     return sendJson(res, 404, {
@@ -306,6 +347,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     ok: true,
     url: started.url,
     manifest: `${started.url}/heros/manifest`,
-    actions: `${started.url}/heros/actions`
+    actions: `${started.url}/heros/actions`,
+    approvals: `${started.url}/heros/approvals`
   }, null, 2));
 }

@@ -149,7 +149,10 @@ prove the UI reports integrity failures. Screenshots are written to
 - **Human approval gates.** `forge_analyze` returns `decision_required: true`
   and a 16-hex `approval_nonce` for destructive migrations or a shadow-gate
   upgrade. The nonce is single-use, expires after 5 minutes, bound to the exact
-  schema pair, and cannot override a shadow `deny` (`SHADOW_DENY`).
+  schema pair, and cannot override a shadow `deny` (`SHADOW_DENY`). It is
+  returned to the calling agent, which can send it back without asking anyone,
+  so treat `proceed_ok` as an acknowledgment and not as proof that a human
+  approved. Put the step that applies the migration behind your own approval.
 - **Shadow gate.** Migrations execute in an ephemeral SQLite database before an
   approval challenge is issued; per-operation data loss and errors are returned
   in `shadow`.
