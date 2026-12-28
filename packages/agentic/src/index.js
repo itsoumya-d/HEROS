@@ -50,6 +50,10 @@ const ERROR = {
   UNAUTHORIZED: "UNAUTHORIZED",
   APPROVAL_REQUIRED: "APPROVAL_REQUIRED",
   INVALID_APPROVAL_TOKEN: "INVALID_APPROVAL_TOKEN",
+  APPROVAL_DENIED: "APPROVAL_DENIED",
+  APPROVAL_NOT_PENDING: "APPROVAL_NOT_PENDING",
+  APPROVAL_DELIVERY_FAILED: "APPROVAL_DELIVERY_FAILED",
+  SELF_APPROVAL_FORBIDDEN: "SELF_APPROVAL_FORBIDDEN",
   IDEMPOTENCY_CONFLICT: "IDEMPOTENCY_CONFLICT",
   ACTION_FAILED: "ACTION_FAILED",
   VERIFIER_FAILED: "VERIFIER_FAILED",
@@ -217,49 +221,84 @@ export function createFileReceiptStore({ path }) {
   };
 }
 
+// Approval records are shared by the memory and file stores. The request id is
+// a reference, not a credential: a request only becomes redeemable once
+// decide() has recorded an approver, and only for the requester it is bound to.
+function newApprovalRecord({ action, inputHash, principal, ttlMs, now }) {
+  return {
+    request_id: `hreq_${randomBytes(18).toString("hex")}`,
+    action,
+    input_hash: inputHash,
+    principal,
+    status: "pending",
+    expires_at: new Date(now.getTime() + ttlMs).toISOString(),
+    decided_by: null,
+    decided_at: null,
+    used_at: null
+  };
+}
+
+function approvalExpired(record, now) {
+  return new Date(record.expires_at).getTime() <= now.getTime();
+}
+
+function decideApproval(record, { decision, approver, now }) {
+  if (!record) return { ok: false, reason: "missing" };
+  if (record.used_at) return { ok: false, reason: "used" };
+  if (record.status !== "pending") return { ok: false, reason: record.status };
+  if (approvalExpired(record, now)) return { ok: false, reason: "expired" };
+  if (decision !== "approved" && decision !== "denied") {
+    return { ok: false, reason: "invalid_decision" };
+  }
+
+  record.status = decision;
+  record.decided_by = approver;
+  record.decided_at = now.toISOString();
+  return { ok: true };
+}
+
+function redeemApproval(record, { action, inputHash, principal, now }) {
+  if (!record) return { ok: false, reason: "missing" };
+  if (
+    record.action !== action ||
+    record.input_hash !== inputHash ||
+    record.principal !== principal
+  ) {
+    return { ok: false, reason: "mismatch" };
+  }
+  if (record.used_at) return { ok: false, reason: "used" };
+  if (record.status === "denied") return { ok: false, reason: "denied" };
+  if (approvalExpired(record, now)) return { ok: false, reason: "expired" };
+  if (record.status !== "approved") {
+    return { ok: false, reason: "pending", expires_at: record.expires_at };
+  }
+
+  record.used_at = now.toISOString();
+  return {
+    ok: true,
+    approved_by: record.decided_by,
+    approved_at: record.decided_at,
+    token_hash: hashValue(record.request_id)
+  };
+}
+
 export function createMemoryApprovalStore({ ttlMs = 5 * 60 * 1000 } = {}) {
-  const tokens = new Map();
+  const requests = new Map();
 
   return {
-    async issue({ action, inputHash, principal, now = new Date() }) {
-      const token = `ha_${randomBytes(18).toString("hex")}`;
-      const expiresAt = new Date(now.getTime() + ttlMs);
-      tokens.set(token, {
-        action,
-        input_hash: inputHash,
-        principal: principal || "human",
-        expires_at: expiresAt.toISOString(),
-        used_at: null
-      });
-
-      return {
-        approval_token: token,
-        action,
-        expires_at: expiresAt.toISOString()
-      };
+    async request({ action, inputHash, principal, now = new Date() }) {
+      const record = newApprovalRecord({ action, inputHash, principal, ttlMs, now });
+      requests.set(record.request_id, record);
+      return cloneJson(record);
     },
-    async redeem({ approvalToken, action, inputHash, now = new Date() }) {
-      const token = tokens.get(approvalToken);
-      if (!token) {
-        return { ok: false, reason: "missing" };
-      }
-      if (token.used_at) {
-        return { ok: false, reason: "used" };
-      }
-      if (new Date(token.expires_at).getTime() <= now.getTime()) {
-        return { ok: false, reason: "expired" };
-      }
-      if (token.action !== action || token.input_hash !== inputHash) {
-        return { ok: false, reason: "mismatch" };
-      }
-
-      token.used_at = now.toISOString();
-      return {
-        ok: true,
-        approved_by: token.principal,
-        approved_at: token.used_at,
-        token_hash: hashValue(approvalToken)
-      };
+    async get(requestId) {
+      return cloneJson(requests.get(requestId)) ?? null;
+    },
+    async decide({ requestId, decision, approver, now = new Date() }) {
+      return decideApproval(requests.get(requestId), { decision, approver, now });
+    },
+    async redeem({ requestId, action, inputHash, principal, now = new Date() }) {
+      return redeemApproval(requests.get(requestId), { action, inputHash, principal, now });
     }
   };
 }
@@ -275,11 +314,11 @@ export function createFileApprovalStore({ path, ttlMs = 5 * 60 * 1000 }) {
     try {
       const parsed = JSON.parse(await readFile(path, "utf8"));
       return {
-        tokens: isObject(parsed.tokens) ? parsed.tokens : {}
+        requests: isObject(parsed.requests) ? parsed.requests : {}
       };
     } catch (error) {
       if (error && error.code === "ENOENT") {
-        return { tokens: {} };
+        return { requests: {} };
       }
       throw error;
     }
@@ -305,50 +344,31 @@ export function createFileApprovalStore({ path, ttlMs = 5 * 60 * 1000 }) {
     return run;
   }
 
-  return {
-    async issue({ action, inputHash, principal, now = new Date() }) {
-      return enqueue((state) => {
-        const token = `ha_${randomBytes(18).toString("hex")}`;
-        const expiresAt = new Date(now.getTime() + ttlMs);
-        state.tokens[token] = {
-          action,
-          input_hash: inputHash,
-          principal: principal || "human",
-          expires_at: expiresAt.toISOString(),
-          used_at: null
-        };
+  function find(state, requestId) {
+    return Object.hasOwn(state.requests, requestId) ? state.requests[requestId] : null;
+  }
 
-        return {
-          approval_token: token,
-          action,
-          expires_at: expiresAt.toISOString()
-        };
+  return {
+    async request({ action, inputHash, principal, now = new Date() }) {
+      return enqueue((state) => {
+        const record = newApprovalRecord({ action, inputHash, principal, ttlMs, now });
+        state.requests[record.request_id] = record;
+        return cloneJson(record);
       });
     },
-    async redeem({ approvalToken, action, inputHash, now = new Date() }) {
-      return enqueue((state) => {
-        const token = state.tokens[approvalToken];
-        if (!token) {
-          return { ok: false, reason: "missing" };
-        }
-        if (token.used_at) {
-          return { ok: false, reason: "used" };
-        }
-        if (new Date(token.expires_at).getTime() <= now.getTime()) {
-          return { ok: false, reason: "expired" };
-        }
-        if (token.action !== action || token.input_hash !== inputHash) {
-          return { ok: false, reason: "mismatch" };
-        }
-
-        token.used_at = now.toISOString();
-        return {
-          ok: true,
-          approved_by: token.principal,
-          approved_at: token.used_at,
-          token_hash: hashValue(approvalToken)
-        };
-      });
+    async get(requestId) {
+      await writeChain;
+      return cloneJson(find(await readState(), requestId));
+    },
+    async decide({ requestId, decision, approver, now = new Date() }) {
+      return enqueue((state) =>
+        decideApproval(find(state, requestId), { decision, approver, now })
+      );
+    },
+    async redeem({ requestId, action, inputHash, principal, now = new Date() }) {
+      return enqueue((state) =>
+        redeemApproval(find(state, requestId), { action, inputHash, principal, now })
+      );
     }
   };
 }
@@ -362,7 +382,10 @@ export class AgenticApp {
     this.authorize = options.authorize || defaultAuthorize;
     this.receiptStore = options.receiptStore || createMemoryReceiptStore();
     this.inflightIdempotency = new Map();
-    this.approvalStore = options.approvalStore || createMemoryApprovalStore();
+    this.approvalStore = assertApprovalStore(options.approvalStore || createMemoryApprovalStore());
+    this.authorizeApprover = options.authorizeApprover || (() => false);
+    this.onApprovalRequest = options.onApprovalRequest || null;
+    this.allowSelfApproval = options.allowSelfApproval === true;
     this.clock = options.clock || (() => new Date());
     this.actions = new Map();
   }
@@ -395,6 +418,73 @@ export class AgenticApp {
       description: this.description,
       tools
     };
+  }
+
+  // Approver side. Call these from a route or UI that only approvers can reach;
+  // execute() and manifest() never expose them. The approver identity comes from
+  // the authorizeApprover callback, never from the request being decided.
+  async approve({ requestId, context } = {}) {
+    return this._decide("approved", requestId, context);
+  }
+
+  async deny({ requestId, context } = {}) {
+    return this._decide("denied", requestId, context);
+  }
+
+  async _decide(decision, requestId, context = {}) {
+    const pending = typeof requestId === "string"
+      ? await this.approvalStore.get(requestId)
+      : null;
+    if (!pending) {
+      return failure(ERROR.APPROVAL_NOT_PENDING, "Approval request cannot be decided.", false, {
+        reason: "missing"
+      });
+    }
+
+    const auth = await this.authorizeApprover({
+      decision,
+      request: {
+        request_id: pending.request_id,
+        action: pending.action,
+        input_hash: pending.input_hash,
+        principal: pending.principal,
+        expires_at: pending.expires_at
+      },
+      context: cloneJson(context)
+    });
+    const approver = auth && auth.ok !== false ? auth.principal : null;
+    if (typeof approver !== "string" || approver.length === 0) {
+      return failure(ERROR.UNAUTHORIZED, "Deciding an approval requires an authorized approver.", false);
+    }
+    if (decision === "approved" && this.isSelfApproval(approver, pending.principal)) {
+      return failure(ERROR.SELF_APPROVAL_FORBIDDEN, "The requesting principal cannot approve its own action.", false);
+    }
+
+    const decided = await this.approvalStore.decide({
+      requestId,
+      decision,
+      approver,
+      now: this.clock()
+    });
+    if (!decided.ok) {
+      return failure(ERROR.APPROVAL_NOT_PENDING, "Approval request cannot be decided.", false, {
+        reason: decided.reason
+      });
+    }
+    return {
+      ok: true,
+      request_id: requestId,
+      action: pending.action,
+      status: decision,
+      decided_by: approver
+    };
+  }
+
+  // A principal that is not a non-empty string cannot be told apart from the
+  // approver, so it counts as the same one.
+  isSelfApproval(approver, requester) {
+    if (this.allowSelfApproval) return false;
+    return typeof requester !== "string" || requester.length === 0 || approver === requester;
   }
 
   async execute(request = {}) {
@@ -464,8 +554,8 @@ export class AgenticApp {
       return failure(ERROR.UNKNOWN_ACTION, "No registered action matches the request.", false);
     }
 
-    const input = request.input ?? {};
-    const validation = validateInput(action.inputSchema, input);
+    const rawInput = request.input ?? {};
+    const validation = validateInput(action.inputSchema, rawInput);
     if (!validation.ok) {
       return failure(ERROR.INVALID_INPUT, "Input does not match the action schema.", false, {
         issues: validation.issues
@@ -480,6 +570,8 @@ export class AgenticApp {
       return failure(ERROR.INVALID_INPUT, "Idempotency key must be ASCII letters, digits, dot, colon, underscore, or dash.", false);
     }
 
+    // Snapshot, so the input that is hashed and approved is the input that runs.
+    const input = cloneJson(rawInput);
     const context = request.context || {};
     const inputHash = hashValue(input);
     const actionHash = hashValue({ name: action.name, input });
@@ -505,28 +597,43 @@ export class AgenticApp {
 
     let approval = null;
     if (action.approvalRequired) {
-      if (!request.approvalToken) {
-        const issued = await this.approvalStore.issue({
-          action: action.name,
-          inputHash,
-          principal: auth.principal,
-          now
-        });
-        return failure(ERROR.APPROVAL_REQUIRED, "Human approval required before executing action.", true, {
-          approval: issued
+      if (request.approvalToken !== undefined && request.approvalToken !== null) {
+        return failure(ERROR.INVALID_APPROVAL_TOKEN, "approvalToken is no longer accepted. Send approvalRequestId after an approver has approved the request.", false, {
+          reason: "approval_token_removed"
         });
       }
+      if (request.approvalRequestId === undefined || request.approvalRequestId === null) {
+        return this.requestApproval(action, { input, inputHash, principal: auth.principal, now });
+      }
 
-      approval = await this.approvalStore.redeem({
-        approvalToken: request.approvalToken,
-        action: action.name,
-        inputHash,
-        now
-      });
+      const requestId = request.approvalRequestId;
+      approval = typeof requestId === "string"
+        ? await this.approvalStore.redeem({
+            requestId,
+            action: action.name,
+            inputHash,
+            principal: auth.principal,
+            now
+          })
+        : { ok: false, reason: "missing" };
       if (!approval.ok) {
-        return failure(ERROR.INVALID_APPROVAL_TOKEN, "Approval token is missing, expired, reused, or bound to different input.", false, {
+        if (approval.reason === "pending") {
+          return approvalRequired(action, { request_id: requestId, expires_at: approval.expires_at });
+        }
+        if (approval.reason === "denied") {
+          return failure(ERROR.APPROVAL_DENIED, "The approver denied this action.", false);
+        }
+        return failure(ERROR.INVALID_APPROVAL_TOKEN, "Approval request is unknown, expired, already used, or bound to a different action, input, or caller.", false, {
           reason: approval.reason
         });
+      }
+      // Checked again here so a store written to outside approve() cannot skip it.
+      if (
+        typeof approval.approved_by !== "string" ||
+        approval.approved_by.length === 0 ||
+        this.isSelfApproval(approval.approved_by, auth.principal)
+      ) {
+        return failure(ERROR.SELF_APPROVAL_FORBIDDEN, "The requesting principal cannot approve its own action.", false);
       }
     }
 
@@ -604,6 +711,31 @@ export class AgenticApp {
         message: safeErrorMessage(error)
       });
     }
+  }
+
+  async requestApproval(action, { input, inputHash, principal, now }) {
+    const pending = await this.approvalStore.request({
+      action: action.name,
+      inputHash,
+      principal,
+      now
+    });
+    if (this.onApprovalRequest) {
+      try {
+        await this.onApprovalRequest({
+          request_id: pending.request_id,
+          action: action.name,
+          input: cloneJson(input),
+          input_hash: inputHash,
+          principal,
+          expires_at: pending.expires_at
+        });
+      } catch {
+        // The host's error text can name internal systems, so it is not returned.
+        return failure(ERROR.APPROVAL_DELIVERY_FAILED, "The approval request could not be delivered to an approver.", true);
+      }
+    }
+    return approvalRequired(action, pending);
   }
 
   async verifyAndReflect(action, { input, context, auth, approval, result }) {
@@ -990,6 +1122,27 @@ function matchesType(type, value) {
     return Number.isInteger(value);
   }
   return typeof value === type;
+}
+
+function assertApprovalStore(store) {
+  for (const method of ["request", "get", "decide", "redeem"]) {
+    if (typeof store[method] !== "function") {
+      throw new Error(`approvalStore must implement ${method}(). Stores that issue approval tokens are no longer supported.`);
+    }
+  }
+  return store;
+}
+
+// The caller only ever gets a reference to the pending request. The fields are
+// listed one by one so nothing else a store returns can reach the requester.
+function approvalRequired(action, pending) {
+  return failure(ERROR.APPROVAL_REQUIRED, "Human approval required before executing action.", true, {
+    approval: {
+      request_id: pending.request_id,
+      action: action.name,
+      expires_at: pending.expires_at
+    }
+  });
 }
 
 function failure(errorCode, message, retryable, details = {}) {

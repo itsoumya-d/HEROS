@@ -26,7 +26,9 @@ const app = createAgenticApp({
   approvalStore,
   clock,
   authorize: ({ context }) =>
-    context.apiKey ? { principal: "agent:release-bot" } : false
+    context.apiKey ? { principal: "agent:release-bot" } : false,
+  authorizeApprover: ({ context }) =>
+    context.reviewer ? { principal: "user:release-manager" } : false
 });
 
 app.action({
@@ -121,6 +123,11 @@ const challenge = await app.execute({
   context: { apiKey: "demo" }
 });
 
+await app.approve({
+  requestId: challenge.approval.request_id,
+  context: { reviewer: true }
+});
+
 await app.execute({
   name: "migration.apply",
   input: {
@@ -128,7 +135,7 @@ await app.execute({
     to_schema: "users(id)"
   },
   context: { apiKey: "demo" },
-  approvalToken: challenge.approval.approval_token
+  approvalRequestId: challenge.approval.request_id
 });
 
 await app.execute({

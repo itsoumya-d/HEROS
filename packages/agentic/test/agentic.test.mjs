@@ -177,10 +177,11 @@ test("preserves auth denial for protected actions", async () => {
   assert.equal(allowed.receipt.principal, "agent:authorized");
 });
 
-test("requires, redeems, and invalidates approval tokens", async () => {
+test("requires, redeems, and invalidates approvals", async () => {
   const app = createAgenticApp({
     approvalStore: createMemoryApprovalStore(),
-    authorize: () => ({ principal: "agent:checkout" })
+    authorize: () => ({ principal: "agent:checkout" }),
+    authorizeApprover: () => ({ principal: "user:maya" })
   });
 
   app.action({
@@ -216,13 +217,14 @@ test("requires, redeems, and invalidates approval tokens", async () => {
   });
   assert.equal(challenge.ok, false);
   assert.equal(challenge.error_code, "APPROVAL_REQUIRED");
-  assert.match(challenge.approval.approval_token, /^ha_/);
+  assert.match(challenge.approval.request_id, /^hreq_/);
+  assert.equal((await app.approve({ requestId: challenge.approval.request_id })).ok, true);
 
   const mismatched = await app.execute({
     name: "checkout.apply_discount",
     input: { code: "OTHER" },
     context: { apiKey: "ok" },
-    approvalToken: challenge.approval.approval_token
+    approvalRequestId: challenge.approval.request_id
   });
   assert.equal(mismatched.error_code, "INVALID_APPROVAL_TOKEN");
 
@@ -230,17 +232,17 @@ test("requires, redeems, and invalidates approval tokens", async () => {
     name: "checkout.apply_discount",
     input: { code: "SAVE-25" },
     context: { apiKey: "ok" },
-    approvalToken: challenge.approval.approval_token
+    approvalRequestId: challenge.approval.request_id
   });
   assert.equal(approved.ok, true);
   assert.equal(approved.receipt.approval.required, true);
-  assert.equal(approved.receipt.approval.approved_by, "agent:checkout");
+  assert.equal(approved.receipt.approval.approved_by, "user:maya");
 
   const reused = await app.execute({
     name: "checkout.apply_discount",
     input: { code: "SAVE-25" },
     context: { apiKey: "ok" },
-    approvalToken: challenge.approval.approval_token
+    approvalRequestId: challenge.approval.request_id
   });
   assert.equal(reused.error_code, "INVALID_APPROVAL_TOKEN");
 });
@@ -491,7 +493,8 @@ test("file approval store persists approval challenges across app instances", as
   function appWithStore() {
     const app = createAgenticApp({
       approvalStore: createFileApprovalStore({ path: approvalPath }),
-      authorize: () => ({ principal: "agent:checkout" })
+      authorize: () => ({ principal: "agent:checkout" }),
+      authorizeApprover: () => ({ principal: "user:maya" })
     });
     app.action({
       name: "checkout.apply_discount",
@@ -521,21 +524,227 @@ test("file approval store persists approval challenges across app instances", as
     input: { code: "SAVE-25" },
     context: { apiKey: "ok" }
   });
+  const decision = await appWithStore().approve({ requestId: challenge.approval.request_id });
+  assert.equal(decision.ok, true);
   const approved = await appWithStore().execute({
     name: "checkout.apply_discount",
     input: { code: "SAVE-25" },
     context: { apiKey: "ok" },
-    approvalToken: challenge.approval.approval_token
+    approvalRequestId: challenge.approval.request_id
   });
   const reused = await appWithStore().execute({
     name: "checkout.apply_discount",
     input: { code: "SAVE-25" },
     context: { apiKey: "ok" },
-    approvalToken: challenge.approval.approval_token
+    approvalRequestId: challenge.approval.request_id
   });
 
   assert.equal(challenge.error_code, "APPROVAL_REQUIRED");
   assert.equal(approved.ok, true);
   assert.equal(approved.receipt.approval.required, true);
   assert.equal(reused.error_code, "INVALID_APPROVAL_TOKEN");
+});
+
+// One approval-gated action. The agent and approver identities come from
+// separate callbacks, the way a host would check two different credentials.
+function approvalApp(options = {}) {
+  const ran = [];
+  const app = createAgenticApp({
+    authorize: ({ context }) => (context.agent ? { principal: context.agent } : false),
+    authorizeApprover: ({ context }) => (context.user ? { principal: context.user } : false),
+    ...options
+  });
+  app.action({
+    name: "db.drop_column",
+    inputSchema: {
+      type: "object",
+      required: ["column"],
+      properties: { column: { type: "string" } }
+    },
+    authRequired: true,
+    approvalRequired: true,
+    handler: ({ input }) => {
+      ran.push(input.column);
+      return { dropped: input.column };
+    }
+  });
+  const call = (extra = {}) =>
+    app.execute({
+      name: "db.drop_column",
+      input: { column: "email" },
+      context: { agent: "agent:a" },
+      ...extra
+    });
+  return { app, call, ran };
+}
+
+const approvalStores = {
+  memory: async (options) => createMemoryApprovalStore(options),
+  file: async (options) =>
+    createFileApprovalStore({
+      path: join(await mkdtemp(join(tmpdir(), "heros-approval-")), "approvals.json"),
+      ...options
+    })
+};
+
+test("the requester cannot approve its own action with anything in the reply", async () => {
+  const { call, ran } = approvalApp();
+  const challenge = await call();
+  assert.equal(challenge.error_code, "APPROVAL_REQUIRED");
+
+  for (const value of Object.values(challenge.approval)) {
+    const asToken = await call({ approvalToken: value });
+    const asReference = await call({ approvalRequestId: value });
+    assert.equal(asToken.ok, false);
+    assert.equal(asReference.ok, false);
+  }
+  assert.deepEqual(ran, []);
+});
+
+test("a store that returns a secret cannot leak it to the requester", async () => {
+  const store = createMemoryApprovalStore();
+  const { call } = approvalApp({
+    approvalStore: {
+      ...store,
+      request: async (request) => ({ ...(await store.request(request)), secret: "s3cret" })
+    }
+  });
+  const challenge = await call();
+  assert.deepEqual(Object.keys(challenge.approval).sort(), ["action", "expires_at", "request_id"]);
+  assert.doesNotMatch(JSON.stringify(challenge), /s3cret/);
+});
+
+test("approval is refused without an authorized approver identity", async () => {
+  const closed = createAgenticApp({ authorize: () => ({ principal: "agent:a" }) });
+  closed.action({
+    name: "db.drop_column",
+    inputSchema: { type: "object" },
+    authRequired: true,
+    approvalRequired: true,
+    handler: () => ({})
+  });
+  const pending = await closed.execute({ name: "db.drop_column" });
+  const byDefault = await closed.approve({
+    requestId: pending.approval.request_id,
+    context: { user: "user:maya" }
+  });
+  assert.equal(byDefault.error_code, "UNAUTHORIZED");
+
+  for (const answer of [true, null, {}, { principal: "" }, { ok: false, principal: "user:maya" }]) {
+    const { app, call } = approvalApp({ authorizeApprover: () => answer });
+    const requestId = (await call()).approval.request_id;
+    assert.equal((await app.approve({ requestId })).error_code, "UNAUTHORIZED");
+    assert.equal((await call({ approvalRequestId: requestId })).error_code, "APPROVAL_REQUIRED");
+  }
+});
+
+test("the requesting principal cannot approve itself unless the host allows it", async () => {
+  const { app, call, ran } = approvalApp();
+  const requestId = (await call()).approval.request_id;
+  const self = await app.approve({ requestId, context: { user: "agent:a" } });
+  assert.equal(self.error_code, "SELF_APPROVAL_FORBIDDEN");
+  assert.equal((await call({ approvalRequestId: requestId })).ok, false);
+  assert.deepEqual(ran, []);
+
+  // A decision written straight to the store is checked again on use.
+  await app.approvalStore.decide({ requestId, decision: "approved", approver: "agent:a" });
+  const direct = await call({ approvalRequestId: requestId });
+  assert.equal(direct.error_code, "SELF_APPROVAL_FORBIDDEN");
+  assert.deepEqual(ran, []);
+
+  const open = approvalApp({ allowSelfApproval: true });
+  const openId = (await open.call()).approval.request_id;
+  assert.equal((await open.app.approve({ requestId: openId, context: { user: "agent:a" } })).ok, true);
+  const allowed = await open.call({ approvalRequestId: openId });
+  assert.equal(allowed.receipt.approval.approved_by, "agent:a");
+});
+
+for (const [kind, createStore] of Object.entries(approvalStores)) {
+  test(`${kind} store: an approval works once, for its requester, action, and input`, async () => {
+    const { app, call, ran } = approvalApp({ approvalStore: await createStore() });
+    const requestId = (await call()).approval.request_id;
+    const user = { user: "user:maya" };
+    assert.equal((await app.approve({ requestId, context: user })).ok, true);
+
+    const otherInput = await call({ input: { column: "id" }, approvalRequestId: requestId });
+    const otherAgent = await call({ context: { agent: "agent:b" }, approvalRequestId: requestId });
+    assert.equal(otherInput.reason, "mismatch");
+    assert.equal(otherAgent.reason, "mismatch");
+    assert.deepEqual(ran, []);
+
+    const attempts = await Promise.all(
+      Array.from({ length: 8 }, () => call({ approvalRequestId: requestId }))
+    );
+    const done = attempts.filter((attempt) => attempt.ok);
+    assert.equal(done.length, 1);
+    assert.equal(done[0].receipt.principal, "agent:a");
+    assert.equal(done[0].receipt.approval.approved_by, "user:maya");
+    assert.deepEqual(ran, ["email"]);
+    assert.equal((await call({ approvalRequestId: requestId })).reason, "used");
+    assert.equal((await app.approve({ requestId, context: user })).reason, "used");
+  });
+
+  test(`${kind} store: denied, expired, and unknown requests do not run`, async () => {
+    let now = new Date("2026-01-01T00:00:00.000Z");
+    const { app, call, ran } = approvalApp({
+      approvalStore: await createStore({ ttlMs: 1000 }),
+      clock: () => now
+    });
+    const user = { user: "user:maya" };
+
+    const denied = (await call()).approval.request_id;
+    assert.equal((await app.deny({ requestId: denied, context: user })).status, "denied");
+    assert.equal((await call({ approvalRequestId: denied })).error_code, "APPROVAL_DENIED");
+    assert.equal((await app.approve({ requestId: denied, context: user })).reason, "denied");
+
+    const approvedLate = (await call()).approval.request_id;
+    const approvedInTime = (await call()).approval.request_id;
+    assert.equal((await app.approve({ requestId: approvedInTime, context: user })).ok, true);
+    now = new Date(now.getTime() + 1000);
+    assert.equal((await app.approve({ requestId: approvedLate, context: user })).reason, "expired");
+    assert.equal((await call({ approvalRequestId: approvedInTime })).reason, "expired");
+
+    for (const requestId of ["", "hreq_guess", "__proto__", "constructor", 7, {}, ["x"]]) {
+      assert.equal((await call({ approvalRequestId: requestId })).error_code, "INVALID_APPROVAL_TOKEN");
+      assert.equal((await app.approve({ requestId, context: user })).reason, "missing");
+    }
+    assert.deepEqual(ran, []);
+  });
+}
+
+test("the approver is shown the exact input that runs", async () => {
+  const shown = [];
+  const { app, call, ran } = approvalApp({ onApprovalRequest: (request) => shown.push(request) });
+  const challenge = await call();
+  const requestId = challenge.approval.request_id;
+  assert.equal(shown[0].request_id, requestId);
+  assert.equal(shown[0].principal, "agent:a");
+  assert.deepEqual(shown[0].input, { column: "email" });
+  await app.approve({ requestId, context: { user: "user:maya" } });
+
+  // Changing the object after the call has started must not change what runs.
+  const input = { column: "email" };
+  const running = call({ input, approvalRequestId: requestId });
+  input.column = "id";
+  assert.equal((await running).ok, true);
+  assert.deepEqual(ran, ["email"]);
+});
+
+test("a failed delivery fails closed without exposing the host error", async () => {
+  const { call, ran } = approvalApp({
+    onApprovalRequest: () => {
+      throw new Error("https://hooks.example/secret-path");
+    }
+  });
+  const response = await call();
+  assert.equal(response.error_code, "APPROVAL_DELIVERY_FAILED");
+  assert.doesNotMatch(JSON.stringify(response), /secret-path/);
+  assert.deepEqual(ran, []);
+});
+
+test("an approval store that still issues tokens is rejected at startup", () => {
+  assert.throws(
+    () => createAgenticApp({ approvalStore: { issue: async () => ({}), redeem: async () => ({}) } }),
+    /approvalStore must implement request/
+  );
 });

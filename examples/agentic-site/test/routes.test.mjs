@@ -119,12 +119,17 @@ test("demo server supports approval challenge and redemption over HTTP", async (
     }, "demo-agent-key");
     assert.equal(challenge.status, 400);
     assert.equal(challenge.body.error_code, "APPROVAL_REQUIRED");
-    assert.match(challenge.body.approval.approval_token, /^ha_/);
+    const requestId = challenge.body.approval.request_id;
+    assert.match(requestId, /^hreq_/);
+
+    const decision = await decide(started.url, { requestId, decision: "approve" }, "demo-approver-key");
+    assert.equal(decision.status, 200);
+    assert.equal(decision.body.decided_by, "user:demo-approver");
 
     const invalid = await postAction(started.url, {
       name: "checkout.apply_discount",
       input: { code: "OTHER" },
-      approvalToken: challenge.body.approval.approval_token
+      approvalRequestId: requestId
     }, "demo-agent-key");
     assert.equal(invalid.status, 400);
     assert.equal(invalid.body.error_code, "INVALID_APPROVAL_TOKEN");
@@ -132,14 +137,45 @@ test("demo server supports approval challenge and redemption over HTTP", async (
     const approved = await postAction(started.url, {
       name: "checkout.apply_discount",
       input: { code: "SAVE-25" },
-      approvalToken: challenge.body.approval.approval_token
+      approvalRequestId: requestId
     }, "demo-agent-key");
     assert.equal(approved.status, 200);
     assert.equal(approved.body.ok, true);
     assert.equal(approved.body.receipt.approval.required, true);
+    assert.equal(approved.body.receipt.approval.approved_by, "user:demo-approver");
 
     const cart = await getJson(`${started.url}/cart`);
     assert.equal(cart.body.discount, "SAVE-25");
+  } finally {
+    await closeServer(started);
+  }
+});
+
+test("demo server gives the agent key no way to approve its own request", async () => {
+  const started = await createDemoServer();
+  try {
+    const ask = { name: "checkout.apply_discount", input: { code: "SAVE-25" } };
+    const challenge = await postAction(started.url, ask, "demo-agent-key");
+
+    for (const value of Object.values(challenge.body.approval)) {
+      const token = await postAction(started.url, { ...ask, approvalToken: value }, "demo-agent-key");
+      const reference = await postAction(started.url, { ...ask, approvalRequestId: value }, "demo-agent-key");
+      assert.equal(token.body.ok, false);
+      assert.equal(reference.body.ok, false);
+    }
+
+    const requestId = challenge.body.approval.request_id;
+    const selfApproval = await decide(started.url, { requestId, decision: "approve" }, "demo-agent-key");
+    assert.equal(selfApproval.status, 403);
+    assert.equal(selfApproval.body.error_code, "UNAUTHORIZED");
+
+    const inbox = await fetch(`${started.url}/heros/approvals`, {
+      headers: { authorization: "Bearer demo-agent-key" }
+    });
+    assert.equal(inbox.status, 403);
+
+    const cart = await getJson(`${started.url}/cart`);
+    assert.equal(cart.body.discount, null);
   } finally {
     await closeServer(started);
   }
@@ -168,7 +204,15 @@ async function postRaw(url, rawBody) {
 }
 
 async function postAction(url, body, apiKey = "") {
-  const response = await fetch(`${url}/heros/actions`, {
+  return postJson(`${url}/heros/actions`, body, apiKey);
+}
+
+async function decide(url, body, apiKey) {
+  return postJson(`${url}/heros/approvals`, body, apiKey);
+}
+
+async function postJson(url, body, apiKey) {
+  const response = await fetch(url, {
     method: "POST",
     headers: {
       "content-type": "application/json",

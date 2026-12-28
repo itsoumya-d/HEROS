@@ -13,7 +13,7 @@ verification.
 | Action definitions and schemas | An injected or over-broad action can turn an agent into an arbitrary executor. |
 | Receipts (action, input hash, result hash, principal, approval) | The audit trail is the evidence that an action happened and who approved it. |
 | Idempotency records | A replay must not duplicate a side effect. |
-| Approval tokens | A destructive action must not run on a stale or rebound approval. |
+| Approval requests and decisions | A destructive action must not run on a stale, rebound, or self-issued approval. |
 | Ed25519 signing key | Whoever holds it can attest to a Merkle root. |
 | Merkle inclusion proofs | They let a third party verify one receipt without the whole log. |
 
@@ -45,7 +45,7 @@ scope.
 1. A prompt-injected agent that supplies malformed, oversized, or hostile tool
    arguments.
 2. A caller with a missing, revoked, or over-scoped API key.
-3. A replaying client that reuses an idempotency key, approval token, or signed
+3. A replaying client that reuses an idempotency key, approval, or signed
    proof.
 4. A concurrent client that races the same idempotency key from many processes.
 5. A tamperer who edits a stored receipt or proof after the fact.
@@ -64,13 +64,14 @@ same files from another host.
 | T3 | Invalid, revoked, or under-scoped key executes a tool | HMAC-backed key file, scope check, revocation flag | 56 auth/scope cases |
 | T4 | Hostile schema payload is interpreted as SQL | Forge/shadow parsers reject unknown grammar; SQLite shadow runs in a sandbox | 90 forge payload cases and 60 malformed shadow schemas |
 | T5 | Destructive migration runs without a human decision | `decision_required` plus approval nonce bound to schema pair; `SHADOW_DENY` cannot be approved away | 26 destructive-gate cases plus the approval suite |
-| T6 | Approval token is replayed or rebound to different input | One-use token bound to action and input hash, with expiry | 60 approval replay/rebind cases |
+| T6 | Approval is replayed or rebound to different input | One-use approval bound to requester, action, and input hash, with expiry | 60 approval replay/rebind cases for the MCP nonce; approval store tests in `agentic.test.mjs` |
 | T7 | Duplicate side effect from a retry | Idempotency record keyed by caller key and action hash; conflict on changed input | in-process replay and conflict tests |
 | T8 | Duplicate side effect from concurrent callers in one process | In-flight promise map; followers replay the leader | 64-concurrent in-process test: 1 handler, 1 receipt |
 | T9 | Duplicate side effect from concurrent OS processes | Host-local per-key lock file plus a global store lock; followers re-check the recorded response | 64-process test: 1 handler log line, 1 receipt, 63 `_idempotent: true` |
 | T10 | Receipt is edited after it is written | SHA-256 leaf over the unsigned projection, `prev_hash` chain, Merkle root, optional Ed25519 root signature | Merkle and signature tests; `store.verify()` reports mismatches |
 | T11 | Proof is tampered with in transit | Ed25519 signature over a domain-separated root; browser verifies the path and signature | browser PASS on a valid proof, FAIL on a tampered signature |
 | T12 | Model output causes an unverified migration to be recorded as success | Score-triggered reflection and a target-schema requirement check (`REQUIREMENT_MISS`) | `rlvr` tests and the P01 held-out evaluation |
+| T13 | An agent approves its own action | The requester only gets a request reference; `approve()` needs an identity from `authorizeApprover`, refuses the requesting principal, and is checked again on use | self-approval tests in `agentic.test.mjs` and the demo route tests |
 
 ## 5. Residual risks and limits
 
@@ -106,6 +107,14 @@ These are known and must not be presented as solved.
    MCP layer. A direct `createAgenticApp()` integration must add its own.
 10. **Schema validation is a strict subset of JSON Schema.** It covers the
     fields used by the tests; it is not a general JSON Schema implementation.
+11. **Approver separation is the host's job.** The SDK compares principals; it
+    cannot tell that two credentials belong to one party. An agent that can read
+    the approver's credential, or write the approval store file, can approve
+    itself.
+12. **The MCP `forge_analyze` nonce is an acknowledgment, not proof of a human.**
+    The nonce is returned to the calling agent, which can send it straight back
+    and receive `proceed_ok: true`. `forge_analyze` runs nothing itself, but do
+    not treat `proceed_ok` as a human decision.
 
 ## 6. Verification commands
 

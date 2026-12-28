@@ -17,8 +17,16 @@ Release candidate; not yet published.
 - **Threat model.** Ten threat rows plus residual limits, including the
   host-local lock scope, the file store's whole-file rewrite, and O(n) `verify()`
   and proof generation.
-- **No breaking API removals.** `AgenticApp.execute` keeps its response shape;
-  the former body is now the internal `_execute` used under the idempotency
+- **Breaking: approvals can no longer be self-served.** `APPROVAL_REQUIRED` used
+  to return the redeemable approval token to the caller, so an agent could
+  approve its own action, and the receipt named that agent as `approved_by`. The
+  reply now holds only a `request_id`. An approver identified by the new
+  `authorizeApprover` callback calls `approve()` or `deny()`, and the requester
+  retries with `approvalRequestId`. `approvalToken` is refused, and custom
+  approval stores need `request`, `get`, `decide`, and `redeem`. See "Moving from
+  approval tokens" in the README.
+- **No other breaking API removals.** Successful `AgenticApp.execute` responses
+  keep their shape; the former body is now the internal `_execute` used under the idempotency
   lock.
 
 ## 0.2.0
